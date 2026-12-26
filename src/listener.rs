@@ -26,7 +26,7 @@ use crate::e11_svg::{
 };
 use crate::system::{WindowsVersion, detect_windows_version};
 use crate::theme::{PERSONALIZE, Theme};
-use crate::win32_theme::{modify_styles, modify_sys_colors};
+use crate::win32_theme::modify_styles;
 use crate::{log_err, log_info};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +83,7 @@ struct Session {
     theme: Option<Theme>,
     packages: Vec<DiscoveredPackage>,
     palette: Option<(Rgb, Rgb)>,
+    recovery_failed: bool,
 }
 
 static SESSION: Mutex<Session> = Mutex::new(Session {
@@ -90,6 +91,7 @@ static SESSION: Mutex<Session> = Mutex::new(Session {
     theme: None,
     packages: Vec::new(),
     palette: None,
+    recovery_failed: false,
 });
 
 impl AppConfig {
@@ -110,8 +112,11 @@ pub fn cleanup_on_exit() {
     let Some(config) = session.config.take() else {
         return;
     };
-    if config.win32_enabled() {
-        crate::win32_theme::restore_sys_colors();
+    if config.win32_enabled()
+        && let Err(e) = crate::win32_theme::restore()
+    {
+        log_err!("Win32 restore failed: {e}");
+        session.recovery_failed = true;
     }
     restore_session_svg(&mut session);
 }
@@ -236,8 +241,9 @@ pub fn run_listener(config: AppConfig, stop: HANDLE) -> std::io::Result<()> {
         }
 
         cleanup_on_exit();
-        if !SESSION.lock().unwrap().packages.is_empty() {
-            return Err(std::io::Error::other("SVG restoration incomplete"));
+        let session = SESSION.lock().unwrap();
+        if session.recovery_failed || !session.packages.is_empty() {
+            return Err(std::io::Error::other("Restoration incomplete"));
         }
     }
     Ok(())
@@ -311,14 +317,16 @@ fn watch_registry_changes(hwnd_raw: usize) {
     }
 }
 
-pub fn apply_all_in_memory(config: &AppConfig, win_ver: WindowsVersion, theme: Theme) {
+pub fn apply_all_in_memory(
+    config: &AppConfig,
+    win_ver: WindowsVersion,
+    theme: Theme,
+) -> std::io::Result<()> {
     if theme.high_contrast || !config.win32_enabled() {
-        return;
+        return Ok(());
     }
     let accent_h = theme.light.to_hsv().h;
-    if config.colorize_menus {
-        modify_sys_colors(accent_h);
-    }
+
     modify_styles(
         accent_h,
         win_ver,
@@ -327,7 +335,7 @@ pub fn apply_all_in_memory(config: &AppConfig, win_ver: WindowsVersion, theme: T
         config.colorize_explorer_selection,
         config.colorize_desktop_selection,
         theme.apps_dark,
-    );
+    )
 }
 
 fn apply_e11_if_needed(session: &mut Session, theme: Theme, verify: bool) {
@@ -474,14 +482,10 @@ fn sync_theme(hwnd: HWND, force: bool, source: &str, verify: bool) {
     let previous = session.theme.replace(theme);
     if needs_refresh(previous, theme, force) {
         log_info!("[Listener] {} theme: {:?}", source, theme);
-        if theme.high_contrast {
-            // Windows owns the high-contrast palette; don't write saved normal colors into it.
-            crate::win32_theme::suspend_for_high_contrast();
-        } else if previous.is_some_and(|old| old.apps_dark != theme.apps_dark || old.high_contrast)
-        {
-            crate::win32_theme::invalidate_bitmap_cache();
+        if let Err(e) = apply_all_in_memory(&config, win_ver, theme) {
+            log_err!("Cannot apply Win32 theme: {e}");
+            session.theme = None;
         }
-        apply_all_in_memory(&config, win_ver, theme);
     }
     if theme.high_contrast {
         restore_session_svg(&mut session);

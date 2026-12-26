@@ -1,6 +1,6 @@
 # AccentColorizer (Rust) - All-In-One
 
-> High-performance, portable Windows accent colorizer with a single Windows executable. Patches classic Win32 UI themes in-memory and recolors Windows 11 File Explorer SVG icons seamlessly in real time.
+> High-performance, portable Windows accent colorizer with a single Windows executable. Patches classic Win32 UI themes in-memory and updates Windows 11 File Explorer SVG resources as the accent changes.
 
 ---
 
@@ -20,7 +20,8 @@
   * Dynamically modifies visual style bitmaps in `uxtheme.dll` memory cache and system color tables (`SetSysColors`).
   * Seamlessly colorizes classic context menus, popup menus, buttons, edit boxes, trackbars, tabs, and common dialog controls.
   * Classic progress bar colorization is enabled by default.
-  * Background mode caches original bitmaps in process memory and restores matching handles on clean shutdown. After a one-shot apply, a separate recovery process can restore registry colors but cannot access that bitmap cache.
+  * Before writing Win32 styles, the worker saves system colors and original bitmap pixels (including selection borders and transparency) in a protected volatile registry key under `HKLM\SOFTWARE\AccentColorizer-Win32-v1`. Each logon has a separate undo journal. An independent protected non-volatile Win32 default profile is retained for each Windows build and application theme mode; the first original bitmap is never overwritten by a subsequent recoloring. One-shot apply and background mode use the same default and undo data.
+  * Restore in the same Windows logon. Recovery reopens theme resources by class, part, state, property and dimensions. It skips pixels and colors changed independently and defers Win32 recovery during high contrast. Capture a new default profile before any Win32 modification (a clean restart is necessary after older versions). The shared `assets/Win32Defaults.bin` contains verified reference colors and separate original raster profiles for light and dark application modes. It is embedded in the executable; compatible bitmap IDs, dimensions and pixels are checked against the locally read originals. Different resources are backed up locally before editing. A verified capture for the current machine can also seed its protected profile from the settings folder (`win32-default-<build>.<UBR>-<light|dark>.bin`). Explicit Restore reopens known resource IDs, restores captured BGRA pixels and default colors, and retains the persistent reference; background Stop restores its session journal. Unknown resources or missing dimensions are not fabricated. The snapshot cannot reconstruct changes made before the first backup, including edits by older versions.
 
 * **Windows 11 File Explorer SVG Icons (NTFS Junction Architecture)**:
   * Uses non-destructive NTFS Directory Junctions (`mklink /J`) pointing from Windows system folders to a local directory next to the executable.
@@ -135,4 +136,6 @@ This project builds upon ideas and previous implementations by the Windows themi
 * Thanks to **[@mcdenis](https://github.com/mcdenis)** for the original [AccentApplicator](https://github.com/mcdenis/AccentApplicator).
 * Thanks to **[@rounk-ctrl](https://github.com/rounk-ctrl)** for reviving and updating the codebase.
 
-* The graphical interface uses [Slint](https://slint.dev/) under its [Royalty-Free License](https://slint.dev/legal/royalty-free/). Its attribution is available from the About section in the application.
+* The graphical interface uses [Slint](https://slint.dev/) under its [Royalty-Free License](https://slint.dev/legal/royalty-free/). Attribution is displayed below and on the release download page.
+
+[![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev/)

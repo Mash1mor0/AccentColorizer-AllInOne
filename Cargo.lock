@@ -6,6 +6,7 @@ version = 4
 name = "AccentColorizer-AllInOne"
 version = "0.10.0"
 dependencies = [
+ "bincode",
  "slint",
  "slint-build",
  "windows-sys 0.59.0",

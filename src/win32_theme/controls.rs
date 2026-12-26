@@ -37,8 +37,8 @@ const TP_SPLITBUTTONDROPDOWN: i32 = 6;
 const VSCLASS_MONTHCAL: &str = "MonthCal";
 const MC_GRIDCELLBACKGROUND: i32 = 1;
 
-pub(super) fn modify_controls(accent_h: f64, win_ver: WindowsVersion) {
-    if let Some(t) = ThemeSession::new(VSCLASS_BUTTON) {
+pub(super) fn modify_controls(batch: &mut Batch, accent_h: f64, win_ver: WindowsVersion) {
+    if let Some(mut t) = batch.open(VSCLASS_BUTTON) {
         t.modify_style_rounded(BP_PUSHBUTTON, 0, TMT_DIBDATA, accent_h, 8.0);
         for j in 1..=7 {
             t.modify_style(BP_CHECKBOX, 0, j, accent_h);
@@ -49,25 +49,25 @@ pub(super) fn modify_controls(accent_h: f64, win_ver: WindowsVersion) {
         }
     }
 
-    if let Some(t) = ThemeSession::new(VSCLASS_COMBOBOX) {
+    if let Some(mut t) = batch.open(VSCLASS_COMBOBOX) {
         for i in CP_DROPDOWNBUTTON..=CP_DROPDOWNBUTTONLEFT {
             t.modify_style(i, 0, TMT_DIBDATA, accent_h);
         }
     }
 
-    if let Some(t) = ThemeSession::new(VSCLASS_EDIT) {
+    if let Some(mut t) = batch.open(VSCLASS_EDIT) {
         for i in EP_EDITBORDER_NOSCROLL..=EP_EDITBORDER_HVSCROLL {
             t.modify_style(i, 0, TMT_DIBDATA, accent_h);
         }
     }
 
-    if let Some(t) = ThemeSession::new(VSCLASS_TAB) {
+    if let Some(mut t) = batch.open(VSCLASS_TAB) {
         for i in TABP_TABITEM..=TABP_TOPTABITEMBOTHEDGE {
             t.modify_style(i, 0, TMT_DIBDATA, accent_h);
         }
     }
 
-    if let Some(t) = ThemeSession::new(VSCLASS_TRACKBAR) {
+    if let Some(mut t) = batch.open(VSCLASS_TRACKBAR) {
         for i in TKP_THUMB..=TKP_THUMBRIGHT {
             for j in 1..=7 {
                 t.modify_style(i, 0, j, accent_h);
@@ -75,13 +75,13 @@ pub(super) fn modify_controls(accent_h: f64, win_ver: WindowsVersion) {
         }
     }
 
-    if let Some(t) = ThemeSession::new(VSCLASS_LISTBOX) {
+    if let Some(mut t) = batch.open(VSCLASS_LISTBOX) {
         for i in LBCP_BORDER_HSCROLL..=LBCP_ITEM {
             t.modify_style(i, 0, TMT_DIBDATA, accent_h);
         }
     }
 
-    if let Some(t) = ThemeSession::new(VSCLASS_SPIN) {
+    if let Some(mut t) = batch.open(VSCLASS_SPIN) {
         for i in SPNP_UP..=SPNP_DOWNHORZ {
             t.modify_style(i, 0, TMT_DIBDATA, accent_h);
         }
@@ -96,22 +96,22 @@ pub(super) fn modify_controls(accent_h: f64, win_ver: WindowsVersion) {
         "InfoPaneToolbar::Toolbar",
     ];
     for tb in toolbars {
-        if let Some(t) = ThemeSession::new(tb) {
+        if let Some(mut t) = batch.open(tb) {
             for i in TP_BUTTON..=TP_SPLITBUTTONDROPDOWN {
                 t.modify_style(i, 1, TMT_DIBDATA, accent_h);
             }
         }
     }
 
-    if let Some(t) = ThemeSession::new("BreadcrumbBar") {
+    if let Some(mut t) = batch.open("BreadcrumbBar") {
         t.modify_style(1, 0, TMT_DIBDATA, accent_h);
     }
 
-    if let Some(t) = ThemeSession::new("PreviewPane") {
+    if let Some(mut t) = batch.open("PreviewPane") {
         t.modify_style(1, 1, TMT_DIBDATA, accent_h);
     }
 
-    if let Some(t) = ThemeSession::new("CommandModule") {
+    if let Some(mut t) = batch.open("CommandModule") {
         for i in 1..=11 {
             if i != 8 {
                 t.modify_style(i, 0, TMT_DIBDATA, accent_h);
@@ -120,29 +120,29 @@ pub(super) fn modify_controls(accent_h: f64, win_ver: WindowsVersion) {
         }
     }
 
-    if let Some(t) = ThemeSession::new("BB::Toolbar") {
+    if let Some(mut t) = batch.open("BB::Toolbar") {
         for i in 1..=4 {
             t.modify_style(i, 0, TMT_DIBDATA, accent_h);
         }
     }
 
-    if let Some(t) = ThemeSession::new("Go::Toolbar") {
+    if let Some(mut t) = batch.open("Go::Toolbar") {
         t.modify_style(1, 1, TMT_DIBDATA, accent_h);
     }
-    if let Some(t) = ThemeSession::new("InactiveGo::Toolbar") {
+    if let Some(mut t) = batch.open("InactiveGo::Toolbar") {
         t.modify_style(1, 1, TMT_DIBDATA, accent_h);
     }
-    if let Some(t) = ThemeSession::new("MaxGo::Toolbar") {
+    if let Some(mut t) = batch.open("MaxGo::Toolbar") {
         t.modify_style(1, 1, TMT_DIBDATA, accent_h);
     }
-    if let Some(t) = ThemeSession::new("LVPopup::Toolbar") {
+    if let Some(mut t) = batch.open("LVPopup::Toolbar") {
         t.modify_style(1, 1, TMT_DIBDATA, accent_h);
     }
-    if let Some(t) = ThemeSession::new("LVPopupBottom::Toolbar") {
+    if let Some(mut t) = batch.open("LVPopupBottom::Toolbar") {
         t.modify_style(1, 1, TMT_DIBDATA, accent_h);
     }
 
-    if let Some(t) = ThemeSession::new("InactiveBB::Toolbar") {
+    if let Some(mut t) = batch.open("InactiveBB::Toolbar") {
         t.modify_style(3, 1, TMT_DIBDATA, accent_h);
         for j in 1..=6 {
             t.modify_style(4, j, j, accent_h);
@@ -150,31 +150,31 @@ pub(super) fn modify_controls(accent_h: f64, win_ver: WindowsVersion) {
         }
     }
 
-    if let Some(t) = ThemeSession::new("InactiveBBComposited::Toolbar") {
+    if let Some(mut t) = batch.open("InactiveBBComposited::Toolbar") {
         for j in 1..=6 {
             t.modify_style(4, j, j, accent_h);
             t.modify_style(4, j, TMT_DIBDATA, accent_h);
         }
     }
 
-    if let Some(t) = ThemeSession::new("DragDrop") {
+    if let Some(mut t) = batch.open("DragDrop") {
         t.modify_style(7, 0, TMT_DIBDATA, accent_h);
         t.modify_style(8, 0, TMT_DIBDATA, accent_h);
     }
 
-    if let Some(t) = ThemeSession::new("PAUSE") {
+    if let Some(mut t) = batch.open("PAUSE") {
         for j in 1..=7 {
             t.modify_style(1, 0, j, accent_h);
         }
     }
 
-    if let Some(t) = ThemeSession::new("Tab") {
+    if let Some(mut t) = batch.open("Tab") {
         for i in 1..=8 {
             t.modify_style(i, 1, TMT_DIBDATA, accent_h);
         }
     }
 
-    if let Some(t) = ThemeSession::new(VSCLASS_MONTHCAL) {
+    if let Some(mut t) = batch.open(VSCLASS_MONTHCAL) {
         for i in 1..=4 {
             t.modify_style(i, 0, TMT_DIBDATA, accent_h);
             t.modify_style(i, 1, TMT_DIBDATA, accent_h);
@@ -184,7 +184,7 @@ pub(super) fn modify_controls(accent_h: f64, win_ver: WindowsVersion) {
         }
     }
 
-    if let Some(t) = ThemeSession::new("DatePicker") {
+    if let Some(mut t) = batch.open("DatePicker") {
         for i in 1..=2 {
             for j in 0..=1 {
                 t.modify_style(i, j, 1, accent_h);
@@ -193,24 +193,24 @@ pub(super) fn modify_controls(accent_h: f64, win_ver: WindowsVersion) {
         }
     }
 
-    if let Some(t) = ThemeSession::new("Rebar") {
+    if let Some(mut t) = batch.open("Rebar") {
         t.modify_style(6, 0, TMT_DIBDATA, accent_h);
         for i in 4..=6 {
             t.modify_style(i, 1, TMT_DIBDATA, accent_h);
         }
     }
 
-    if let Some(t) = ThemeSession::new("Navbar::Rebar") {
+    if let Some(mut t) = batch.open("Navbar::Rebar") {
         t.modify_style(6, 0, TMT_DIBDATA, accent_h);
         t.modify_style(6, 1, TMT_DIBDATA, accent_h);
     }
 
-    if let Some(t) = ThemeSession::new("InactiveNavbar::Rebar") {
+    if let Some(mut t) = batch.open("InactiveNavbar::Rebar") {
         t.modify_style(6, 0, TMT_DIBDATA, accent_h);
         t.modify_style(6, 1, TMT_DIBDATA, accent_h);
     }
 
-    if let Some(t) = ThemeSession::new("TreeView") {
+    if let Some(mut t) = batch.open("TreeView") {
         for i in 0..=10 {
             for j in 0..=10 {
                 for k in 0..=10 {
@@ -220,7 +220,7 @@ pub(super) fn modify_controls(accent_h: f64, win_ver: WindowsVersion) {
         }
     }
 
-    if let Some(t) = ThemeSession::new("Navigation") {
+    if let Some(mut t) = batch.open("Navigation") {
         for i in 0..=10 {
             for j in 0..=10 {
                 for k in 0..=10 {
@@ -230,7 +230,7 @@ pub(super) fn modify_controls(accent_h: f64, win_ver: WindowsVersion) {
         }
     }
 
-    if let Some(t) = ThemeSession::new("CopyClose") {
+    if let Some(mut t) = batch.open("CopyClose") {
         for j in 1..=7 {
             for k in 1..=7 {
                 t.modify_style(1, j, k, accent_h);
@@ -238,7 +238,7 @@ pub(super) fn modify_controls(accent_h: f64, win_ver: WindowsVersion) {
         }
     }
 
-    if let Some(t) = ThemeSession::new("SearchBox") {
+    if let Some(mut t) = batch.open("SearchBox") {
         for j in 1..=7 {
             for k in 1..=7 {
                 t.modify_style(2, j, k, accent_h);
@@ -246,7 +246,7 @@ pub(super) fn modify_controls(accent_h: f64, win_ver: WindowsVersion) {
         }
     }
 
-    if let Some(t) = ThemeSession::new("SearchBoxComposited::SearchBox") {
+    if let Some(mut t) = batch.open("SearchBoxComposited::SearchBox") {
         for j in 1..=7 {
             for k in 1..=7 {
                 t.modify_style(2, j, k, accent_h);
@@ -254,7 +254,7 @@ pub(super) fn modify_controls(accent_h: f64, win_ver: WindowsVersion) {
         }
     }
 
-    if let Some(t) = ThemeSession::new("SearchButton::Toolbar") {
+    if let Some(mut t) = batch.open("SearchButton::Toolbar") {
         for j in 1..=7 {
             for k in 1..=7 {
                 t.modify_style(3, j, k, accent_h);
@@ -263,7 +263,7 @@ pub(super) fn modify_controls(accent_h: f64, win_ver: WindowsVersion) {
         }
     }
 
-    if let Some(t) = ThemeSession::new("TaskbandExtendedUI") {
+    if let Some(mut t) = batch.open("TaskbandExtendedUI") {
         let (start, end) = if win_ver >= WindowsVersion::Win10 {
             (6, 9)
         } else {
@@ -275,7 +275,7 @@ pub(super) fn modify_controls(accent_h: f64, win_ver: WindowsVersion) {
         }
     }
 
-    if let Some(t) = ThemeSession::new("Menu") {
+    if let Some(mut t) = batch.open("Menu") {
         t.modify_style_rounded(14, 0, TMT_DIBDATA, accent_h, 8.0);
         t.modify_style_rounded(13, 0, TMT_DIBDATA, accent_h, 8.0);
         t.modify_style_rounded(14, 1, TMT_DIBDATA, accent_h, 8.0);
@@ -295,41 +295,41 @@ pub(super) fn modify_controls(accent_h: f64, win_ver: WindowsVersion) {
     }
 
     // Legacy components
-    if let Some(t) = ThemeSession::new("Communications::Rebar") {
+    if let Some(mut t) = batch.open("Communications::Rebar") {
         t.modify_style(6, 0, TMT_DIBDATA, accent_h);
     }
-    if let Some(t) = ThemeSession::new("StartPanel") {
+    if let Some(mut t) = batch.open("StartPanel") {
         t.modify_style(1, 1, TMT_DIBDATA, accent_h);
     }
-    if let Some(t) = ThemeSession::new("StartMenu::Toolbar") {
+    if let Some(mut t) = batch.open("StartMenu::Toolbar") {
         t.modify_style(10, 1, TMT_DIBDATA, accent_h);
         t.modify_style(12, 1, TMT_DIBDATA, accent_h);
     }
-    if let Some(t) = ThemeSession::new("StartPanelPriv") {
+    if let Some(mut t) = batch.open("StartPanelPriv") {
         for i in 1..=38 {
             t.modify_style(i, 0, TMT_DIBDATA, accent_h);
         }
     }
-    if let Some(t) = ThemeSession::new("StartPanelComposited::StartPanelPriv") {
+    if let Some(mut t) = batch.open("StartPanelComposited::StartPanelPriv") {
         for i in 1..=38 {
             t.modify_style(i, 0, TMT_DIBDATA, accent_h);
         }
     }
 
     if win_ver < WindowsVersion::Win8 {
-        if let Some(t) = ThemeSession::new("TaskDialog") {
+        if let Some(mut t) = batch.open("TaskDialog") {
             for i in 1..=8 {
                 t.modify_style(13, i, TMT_DIBDATA, accent_h);
             }
         }
-        if let Some(t) = ThemeSession::new("ScrollBar") {
+        if let Some(mut t) = batch.open("ScrollBar") {
             for i in 1..=10 {
                 for k in 1..=4 {
                     t.modify_style(i, 0, k, accent_h);
                 }
             }
         }
-        if let Some(t) = ThemeSession::new("AltTab") {
+        if let Some(mut t) = batch.open("AltTab") {
             for i in 1..=11 {
                 t.modify_style(i, 0, TMT_DIBDATA, accent_h);
             }
@@ -337,19 +337,19 @@ pub(super) fn modify_controls(accent_h: f64, win_ver: WindowsVersion) {
     }
 }
 
-pub(super) fn modify_progress(accent_h: f64) {
-    if let Some(t) = ThemeSession::new("Progress") {
+pub(super) fn modify_progress(batch: &mut Batch, accent_h: f64) {
+    if let Some(mut t) = batch.open("Progress") {
         t.modify_style(5, 4, TMT_DIBDATA, accent_h);
         for i in 3..=10 {
             t.modify_style(i, 1, TMT_DIBDATA, accent_h);
         }
     }
-    if let Some(t) = ThemeSession::new("Indeterminate::Progress") {
+    if let Some(mut t) = batch.open("Indeterminate::Progress") {
         for i in 3..=10 {
             t.modify_style(i, 1, TMT_DIBDATA, accent_h);
         }
     }
-    if let Some(t) = ThemeSession::new("AB::AddressBand") {
+    if let Some(mut t) = batch.open("AB::AddressBand") {
         t.modify_style(1, 1, TMT_DIBDATA, accent_h);
     }
 }

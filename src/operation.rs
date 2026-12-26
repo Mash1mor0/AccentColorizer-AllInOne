@@ -82,6 +82,7 @@ pub(crate) enum Outcome {
     WindowsOperation = 19,
     RecoveryUnconfirmed = 20,
     RestartFailed = 21,
+    Win32Recovery = 22,
 }
 
 fn failure(outcome: Outcome, error: impl std::fmt::Display) -> Outcome {
@@ -140,7 +141,9 @@ pub(crate) fn execute(request: Request) -> Outcome {
                     Err(e) => return failure(Outcome::SvgApply, e),
                 };
             }
-            apply_all_in_memory(&config, version, theme);
+            if let Err(e) = apply_all_in_memory(&config, version, theme) {
+                return failure(Outcome::Win32Recovery, e);
+            }
             if changed
                 && config.restart_explorer
                 && let Err(e) = system::restart_explorer()
@@ -153,11 +156,16 @@ pub(crate) fn execute(request: Request) -> Outcome {
             Outcome::Ok
         }
         Action::Revert => {
+            let win32 = crate::win32_theme::restore_defaults();
             let count = match revert_e11_colorization(&find_e11_packages()) {
                 Ok(n) => n,
                 Err(e) => return failure(Outcome::SvgRestore, e),
             };
-            crate::win32_theme::revert_user_colors();
+            match win32 {
+                Err(e) => return failure(Outcome::Win32Recovery, e),
+                Ok(false) if count > 0 => crate::win32_theme::revert_user_colors(),
+                _ => (),
+            }
             if count > 0
                 && config.restart_explorer
                 && let Err(e) = system::restart_explorer()

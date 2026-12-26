@@ -1,5 +1,7 @@
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::io;
+mod recovery;
+use recovery::Batch;
 
 use windows_sys::Win32::Graphics::Gdi::{
     BITMAP, COLOR_ACTIVECAPTION, COLOR_GRADIENTACTIVECAPTION, COLOR_HIGHLIGHT, COLOR_HOTLIGHT,
@@ -24,12 +26,8 @@ const SYS_ELEMENTS: [u32; 5] = [
 ];
 
 type Colors = [u32; SYS_ELEMENTS.len()];
-static SYSTEM_COLORS: Mutex<Option<(Colors, Colors)>> = Mutex::new(None);
-
-pub fn modify_sys_colors(accent_h: f64) {
-    let mut new_colors = [0u32; SYS_ELEMENTS.len()];
-
-    let current_colors = SYS_ELEMENTS.map(|el| unsafe { GetSysColor(el as i32) });
+fn recolored(current_colors: Colors, accent_h: f64) -> Colors {
+    let mut new_colors = [0; SYS_ELEMENTS.len()];
     for (i, current) in current_colors.into_iter().enumerate() {
         let rgb = Rgb::from_colorref(current);
         let mut hsv = rgb.to_hsv();
@@ -38,36 +36,10 @@ pub fn modify_sys_colors(accent_h: f64) {
         new_colors[i] = recolored.to_colorref();
     }
 
-    let mut saved = SYSTEM_COLORS.lock().unwrap();
-    let original = original_colors(*saved, current_colors);
-    *saved = Some((original, new_colors));
-    drop(saved);
-    if current_colors != new_colors {
-        unsafe {
-            SetSysColors(
-                SYS_ELEMENTS.len() as i32,
-                SYS_ELEMENTS.as_ptr() as *const i32,
-                new_colors.as_ptr(),
-            );
-        }
-    }
+    new_colors
 }
 
-// Keep changes made by Windows while the daemon was running.
-fn original_colors(saved: Option<(Colors, Colors)>, current: Colors) -> Colors {
-    let Some((original, applied)) = saved else {
-        return current;
-    };
-    std::array::from_fn(|i| {
-        if current[i] == applied[i] {
-            original[i]
-        } else {
-            current[i]
-        }
-    })
-}
-
-// A separate "revert" process cannot access the daemon's in-memory snapshot.
+// Fallback for legacy installations without a Win32 snapshot.
 pub fn revert_user_colors() {
     use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
     if crate::theme::high_contrast() {
@@ -117,32 +89,6 @@ pub fn revert_user_colors() {
     }
 }
 
-pub fn suspend_for_high_contrast() {
-    *SYSTEM_COLORS.lock().unwrap() = None;
-    // Restores only bitmaps that still match the handles we had modified.
-    restore_cached_bitmaps();
-}
-
-pub fn restore_sys_colors() {
-    if crate::theme::high_contrast() {
-        suspend_for_high_contrast();
-        return;
-    }
-    let saved = SYSTEM_COLORS.lock().unwrap().take();
-    if saved.is_some() {
-        let current = SYS_ELEMENTS.map(|el| unsafe { GetSysColor(el as i32) });
-        let original = original_colors(saved, current);
-        unsafe {
-            SetSysColors(
-                SYS_ELEMENTS.len() as i32,
-                SYS_ELEMENTS.as_ptr().cast(),
-                original.as_ptr(),
-            );
-        }
-    }
-    restore_cached_bitmaps();
-}
-
 fn set_preferred_app_mode(mode: i32) {
     unsafe {
         let uxtheme = GetModuleHandleW(encode_wide("uxtheme.dll").as_ptr());
@@ -172,125 +118,68 @@ fn init_dark_mode() {
     flush_menu_themes();
 }
 
-type BitmapKey = (String, i32, i32, i32);
-type PristineBitmapMap = HashMap<BitmapKey, (usize, Vec<u8>)>;
-
-static PRISTINE_THEME_BITMAPS: Mutex<Option<PristineBitmapMap>> = Mutex::new(None);
-
-pub fn invalidate_bitmap_cache() {
-    *PRISTINE_THEME_BITMAPS.lock().unwrap() = None;
-}
-
-fn capture_and_save_pristine(
-    class_name: &str,
-    part_id: i32,
-    state_id: i32,
-    prop_id: i32,
-    hbm: HBITMAP,
-) {
-    let key = (class_name.to_string(), part_id, state_id, prop_id);
-    let mut guard = PRISTINE_THEME_BITMAPS.lock().unwrap();
-    let map = guard.get_or_insert_with(HashMap::new);
-    if map
-        .get(&key)
-        .is_some_and(|(handle, _)| *handle == hbm as usize)
-    {
-        return;
-    }
-
-    unsafe {
-        let mut bm: BITMAP = std::mem::zeroed();
-        if GetObjectW(
-            hbm as *mut _,
-            std::mem::size_of::<BITMAP>() as i32,
-            &mut bm as *mut _ as *mut _,
-        ) != 0
-            && bm.bmBitsPixel == 32
-            && bm.bmWidth > 0
-            && bm.bmHeight > 0
-        {
-            let size = (bm.bmWidth * bm.bmHeight * 4) as usize;
-            let mut orig = vec![0u8; size];
-            if GetBitmapBits(hbm, size as i32, orig.as_mut_ptr() as *mut _) == size as i32 {
-                map.insert(key, (hbm as usize, orig));
-            }
-        }
-    }
-}
-
-struct ThemeSession {
+struct ThemeSession<'a> {
     theme: HTHEME,
     class_name: String,
+    batch: &'a mut Batch,
 }
 
-impl ThemeSession {
-    fn new(class_name: &str) -> Option<Self> {
-        let wide = encode_wide(class_name);
-        let theme = unsafe { OpenThemeData(std::ptr::null_mut(), wide.as_ptr()) };
-        if theme == 0 {
-            None
-        } else {
-            Some(Self {
-                theme,
-                class_name: class_name.to_string(),
-            })
-        }
+impl Batch {
+    fn open(&mut self, class_name: &str) -> Option<ThemeSession<'_>> {
+        let theme =
+            unsafe { OpenThemeData(std::ptr::null_mut(), encode_wide(class_name).as_ptr()) };
+        (theme != 0).then(|| ThemeSession {
+            theme,
+            class_name: class_name.to_owned(),
+            batch: self,
+        })
     }
-
-    fn modify_style(&self, part_id: i32, state_id: i32, prop_id: i32, accent_h: f64) -> bool {
+}
+impl ThemeSession<'_> {
+    fn modify_style(&mut self, part_id: i32, state_id: i32, prop_id: i32, accent_h: f64) {
         self.modify_style_ext(part_id, state_id, prop_id, accent_h, false, 0.0)
     }
 
     fn modify_style_rounded(
-        &self,
+        &mut self,
         part_id: i32,
         state_id: i32,
         prop_id: i32,
         accent_h: f64,
         radius: f32,
-    ) -> bool {
+    ) {
         self.modify_style_ext(part_id, state_id, prop_id, accent_h, false, radius)
     }
 
     fn modify_style_ext(
-        &self,
+        &mut self,
         part_id: i32,
         state_id: i32,
         prop_id: i32,
         accent_h: f64,
         tint_gray_fill: bool,
         radius: f32,
-    ) -> bool {
-        let mut hbm: HBITMAP = std::ptr::null_mut();
-        let hr =
-            unsafe { GetThemeBitmap(self.theme, part_id, state_id, prop_id, GBF_DIRECT, &mut hbm) };
-        if hr != 0 || hbm.is_null() {
-            return false;
-        }
-        capture_and_save_pristine(&self.class_name, part_id, state_id, prop_id, hbm);
-        iterate_bitmap(hbm, accent_h, tint_gray_fill, radius)
+    ) {
+        self.edit(part_id, state_id, prop_id, |bits, w, h| {
+            iterate_bitmap(bits, w, h, accent_h, tint_gray_fill, radius)
+        });
     }
 
     fn modify_style_light_pargb(
-        &self,
+        &mut self,
         part_id: i32,
         state_id: i32,
         prop_id: i32,
         base_accent: Rgb,
         radius: f32,
-    ) -> bool {
-        let mut hbm: HBITMAP = std::ptr::null_mut();
-        let hr =
-            unsafe { GetThemeBitmap(self.theme, part_id, state_id, prop_id, GBF_DIRECT, &mut hbm) };
-        if hr != 0 || hbm.is_null() {
-            return false;
-        }
-        capture_and_save_pristine(&self.class_name, part_id, state_id, prop_id, hbm);
-        iterate_light_pargb_bitmap(hbm, base_accent, radius)
+    ) {
+        self.edit(part_id, state_id, prop_id, |bits, w, h| {
+            iterate_light_pargb_bitmap(bits, w, h, base_accent, radius)
+        });
     }
 }
 
-impl Drop for ThemeSession {
+impl Drop for ThemeSession<'_> {
     fn drop(&mut self) {
         if self.theme != 0 {
             unsafe {
@@ -298,6 +187,16 @@ impl Drop for ThemeSession {
             }
             self.theme = 0;
         }
+    }
+}
+
+fn visit_all_styles(batch: &mut Batch, hue: f64, win_ver: WindowsVersion) {
+    modify_controls(batch, hue, win_ver);
+    recolor_desktop_listview(batch, hue);
+    modify_progress(batch, hue);
+    for dark in [false, true] {
+        modify_explorer(batch, hue, dark);
+        restore_header_dividers(batch, dark);
     }
 }
 
@@ -309,58 +208,44 @@ pub fn modify_styles(
     colorize_explorer_selection: bool,
     colorize_desktop_selection: bool,
     apps_dark: bool,
-) {
+) -> io::Result<()> {
     init_dark_mode();
+    let mut batch = Batch::load()?;
+    if batch.needs_capture() {
+        // Capture every supported class/feature before the first write, even if a toggle is off.
+        batch.capture_only(true);
+        visit_all_styles(&mut batch, accent_h, win_ver);
+        batch.capture_only(false);
+    }
     if colorize_menus {
-        modify_controls(accent_h, win_ver);
+        batch.colors(accent_h);
+        modify_controls(&mut batch, accent_h, win_ver);
     }
     if colorize_desktop_selection {
-        recolor_desktop_listview(accent_h);
+        recolor_desktop_listview(&mut batch, accent_h);
     }
     if colorize_progress_bar {
-        modify_progress(accent_h);
+        modify_progress(&mut batch, accent_h);
     }
     if colorize_explorer_selection {
-        modify_explorer(accent_h, apps_dark);
-        restore_header_dividers(apps_dark);
+        modify_explorer(&mut batch, accent_h, apps_dark);
+        restore_header_dividers(&mut batch, apps_dark);
     }
+    batch.commit()
 }
-
-fn restore_cached_bitmaps() {
-    let Some(cache) = PRISTINE_THEME_BITMAPS.lock().unwrap().take() else {
-        return;
-    };
-    for ((class, part, state, prop), (handle, bits)) in cache {
-        let Some(session) = ThemeSession::new(&class) else {
-            continue;
-        };
-        let mut bitmap = std::ptr::null_mut();
-        unsafe {
-            if GetThemeBitmap(session.theme, part, state, prop, GBF_DIRECT, &mut bitmap) == 0
-                && bitmap as usize == handle
-            {
-                SetBitmapBits(bitmap, bits.len() as u32, bits.as_ptr().cast());
-            }
-        }
-    }
-}
-
+pub use recovery::{restore, restore_defaults};
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn preserve_windows_palette_changes_on_exit() {
-        let saved = Some(([1; 5], [2; 5]));
-        assert_eq!(original_colors(saved, [2, 3, 2, 4, 2]), [1, 3, 1, 4, 1]);
-    }
-
-    #[test]
     #[ignore = "modifies live desktop theme bitmaps"]
     fn test_inspect_desktop_theme_bitmaps() {
-        recolor_desktop_listview(22.0);
+        let mut batch = Batch::load().unwrap();
+        recolor_desktop_listview(&mut batch, 22.0);
+        batch.commit().unwrap();
 
-        if let Some(t) = ThemeSession::new("Desktop::ListView") {
+        if let Some(t) = batch.open("Desktop::ListView") {
             for j in [2, 3, 5, 6] {
                 let mut hbm: HBITMAP = std::ptr::null_mut();
                 let hr =

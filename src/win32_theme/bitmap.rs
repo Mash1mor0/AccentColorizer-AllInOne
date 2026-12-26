@@ -116,130 +116,87 @@ pub(super) fn round_corners(bits: &mut [u8], w: usize, h: usize, radius: f32) {
 }
 
 pub(super) fn iterate_bitmap(
-    hbm: HBITMAP,
+    bits: &mut [u8],
+    w: usize,
+    h: usize,
     accent_h: f64,
     tint_gray_fill: bool,
     radius: f32,
-) -> bool {
-    if hbm.is_null() {
-        return false;
+) {
+    let base_accent_rgb = crate::color::Hsv {
+        h: accent_h,
+        s: 1.0,
+        v: 0.85,
     }
+    .to_rgb();
 
-    unsafe {
-        let mut bm: BITMAP = std::mem::zeroed();
-        let ret = GetObjectW(
-            hbm as *mut _,
-            std::mem::size_of::<BITMAP>() as i32,
-            &mut bm as *mut _ as *mut _,
-        );
-        if ret == 0 || bm.bmBitsPixel != 32 || bm.bmWidth <= 0 || bm.bmHeight <= 0 {
-            return false;
+    for chunk in bits.as_chunks_mut::<4>().0 {
+        let b = chunk[0];
+        let g = chunk[1];
+        let r = chunk[2];
+        let a = chunk[3];
+
+        if a == 0 {
+            continue;
         }
 
-        let size = (bm.bmWidth as usize) * (bm.bmHeight as usize) * 4;
-        let mut bits = vec![0u8; size];
-        if GetBitmapBits(hbm, size as i32, bits.as_mut_ptr() as *mut _) == 0 {
-            return false;
-        }
+        let rgb = Rgb::new(r, g, b);
+        let mut hsv = rgb.to_hsv();
 
-        let base_accent_rgb = crate::color::Hsv {
-            h: accent_h,
-            s: 1.0,
-            v: 0.85,
-        }
-        .to_rgb();
-
-        for chunk in bits.as_chunks_mut::<4>().0 {
-            let b = chunk[0];
-            let g = chunk[1];
-            let r = chunk[2];
-            let a = chunk[3];
-
-            if a == 0 {
-                continue;
-            }
-
-            let rgb = Rgb::new(r, g, b);
-            let mut hsv = rgb.to_hsv();
-
-            if hsv.s > 0.05 {
-                // Colored pixel (e.g. blue borders, colored checkmarks/arrows) -> shift hue to accent
+        if hsv.s > 0.05 {
+            // Colored pixel (e.g. blue borders, colored checkmarks/arrows) -> shift hue to accent
+            hsv.h = accent_h;
+            let new_rgb = hsv.to_rgb();
+            // Ensure premultiplied alpha: RGB cannot exceed Alpha in 32-bit PARGB bitmaps
+            chunk[0] = new_rgb.b.min(a);
+            chunk[1] = new_rgb.g.min(a);
+            chunk[2] = new_rgb.r.min(a);
+        } else if tint_gray_fill {
+            if hsv.v > 0.15 {
+                // Dark Mode neutral gray / white in selection or focus outline -> apply accent!
                 hsv.h = accent_h;
+                if hsv.v >= 0.40 {
+                    // Border / focus rectangle outline: vibrant accent!
+                    hsv.s = 0.75;
+                } else {
+                    // Interior fill: subtle tint
+                    hsv.s = 0.35;
+                }
                 let new_rgb = hsv.to_rgb();
-                // Ensure premultiplied alpha: RGB cannot exceed Alpha in 32-bit PARGB bitmaps
                 chunk[0] = new_rgb.b.min(a);
                 chunk[1] = new_rgb.g.min(a);
                 chunk[2] = new_rgb.r.min(a);
-            } else if tint_gray_fill {
-                if hsv.v > 0.15 {
-                    // Dark Mode neutral gray / white in selection or focus outline -> apply accent!
-                    hsv.h = accent_h;
-                    if hsv.v >= 0.40 {
-                        // Border / focus rectangle outline: vibrant accent!
-                        hsv.s = 0.75;
-                    } else {
-                        // Interior fill: subtle tint
-                        hsv.s = 0.35;
-                    }
-                    let new_rgb = hsv.to_rgb();
-                    chunk[0] = new_rgb.b.min(a);
-                    chunk[1] = new_rgb.g.min(a);
-                    chunk[2] = new_rgb.r.min(a);
-                } else {
-                    // Light Mode translucent black/dark pixels (unfocused selection, focus rectangle):
-                    // Premultiply base accent RGB by pixel alpha!
-                    chunk[0] = ((base_accent_rgb.b as u32 * a as u32) / 255) as u8;
-                    chunk[1] = ((base_accent_rgb.g as u32 * a as u32) / 255) as u8;
-                    chunk[2] = ((base_accent_rgb.r as u32 * a as u32) / 255) as u8;
-                }
+            } else {
+                // Light Mode translucent black/dark pixels (unfocused selection, focus rectangle):
+                // Premultiply base accent RGB by pixel alpha!
+                chunk[0] = ((base_accent_rgb.b as u32 * a as u32) / 255) as u8;
+                chunk[1] = ((base_accent_rgb.g as u32 * a as u32) / 255) as u8;
+                chunk[2] = ((base_accent_rgb.r as u32 * a as u32) / 255) as u8;
             }
         }
+    }
 
-        if radius > 0.5 {
-            round_corners(&mut bits, bm.bmWidth as usize, bm.bmHeight as usize, radius);
-        }
-
-        SetBitmapBits(hbm, size as u32, bits.as_ptr() as *const _);
-        true
+    if radius > 0.5 {
+        round_corners(bits, w, h, radius);
     }
 }
-
-pub(super) fn iterate_light_pargb_bitmap(hbm: HBITMAP, base_accent: Rgb, radius: f32) -> bool {
-    if hbm.is_null() {
-        return false;
+pub(super) fn iterate_light_pargb_bitmap(
+    bits: &mut [u8],
+    w: usize,
+    h: usize,
+    base_accent: Rgb,
+    radius: f32,
+) {
+    for chunk in bits.as_chunks_mut::<4>().0 {
+        let a = chunk[3];
+        if a > 0 {
+            chunk[0] = ((base_accent.b as u32 * a as u32) / 255) as u8;
+            chunk[1] = ((base_accent.g as u32 * a as u32) / 255) as u8;
+            chunk[2] = ((base_accent.r as u32 * a as u32) / 255) as u8;
+        }
     }
 
-    unsafe {
-        let mut bm: BITMAP = std::mem::zeroed();
-        let ret = GetObjectW(
-            hbm as *mut _,
-            std::mem::size_of::<BITMAP>() as i32,
-            &mut bm as *mut _ as *mut _,
-        );
-        if ret == 0 || bm.bmBitsPixel != 32 || bm.bmWidth <= 0 || bm.bmHeight <= 0 {
-            return false;
-        }
-
-        let size = (bm.bmWidth as usize) * (bm.bmHeight as usize) * 4;
-        let mut bits = vec![0u8; size];
-        if GetBitmapBits(hbm, size as i32, bits.as_mut_ptr() as *mut _) == 0 {
-            return false;
-        }
-
-        for chunk in bits.as_chunks_mut::<4>().0 {
-            let a = chunk[3];
-            if a > 0 {
-                chunk[0] = ((base_accent.b as u32 * a as u32) / 255) as u8;
-                chunk[1] = ((base_accent.g as u32 * a as u32) / 255) as u8;
-                chunk[2] = ((base_accent.r as u32 * a as u32) / 255) as u8;
-            }
-        }
-
-        if radius > 0.5 {
-            round_corners(&mut bits, bm.bmWidth as usize, bm.bmHeight as usize, radius);
-        }
-
-        SetBitmapBits(hbm, size as u32, bits.as_ptr() as *const _);
-        true
+    if radius > 0.5 {
+        round_corners(bits, w, h, radius);
     }
 }

@@ -8,6 +8,7 @@ name = "AccentColorizer"
 path = "src/main.rs"
 
 [dependencies]
+bincode = { version = "2.0.1", default-features = false, features = ["std"] }
 slint = { version = "=1.19.1", default-features = false, features = ["backend-winit", "renderer-femtovg-wgpu", "unstable-wgpu-30", "accessibility", "compat-1-18"] }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
