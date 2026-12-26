@@ -143,7 +143,6 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             }
             let _ = weak.upgrade_in_event_loop(move |ui| {
-                ui.set_adapter(format!("Vulkan • {}", info.name).into());
                 ui.set_gpu_ready(true);
             });
         })

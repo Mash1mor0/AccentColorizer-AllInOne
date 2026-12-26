@@ -89,7 +89,7 @@ If the settings window cannot open, run `AccentColorizer.exe --recover`. Confirm
 
 ### Hardware Vulkan for the settings window
 
-The window uses Slint's FemtoVG renderer with the wgpu Vulkan backend. It will not switch to DirectX, OpenGL, or software rendering. The selected GPU is shown in the window. If initialization fails, check that the vendor GPU driver is installed and that the current Windows session exposes a hardware Vulkan adapter.
+The window uses Slint's FemtoVG renderer with the wgpu Vulkan backend. It will not switch to DirectX, OpenGL, or software rendering. If initialization fails, check that the vendor GPU driver is installed and that the current Windows session exposes a hardware Vulkan adapter.
 
 ### Restoring Windows resources
 

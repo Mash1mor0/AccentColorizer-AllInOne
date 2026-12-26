@@ -1,4 +1,4 @@
-import { AboutSlint, Button, CheckBox, HorizontalBox, LineEdit, Palette, ScrollView, VerticalBox } from "std-widgets.slint";
+import { Button, CheckBox, HorizontalBox, LineEdit, Palette, ScrollView, VerticalBox } from "std-widgets.slint";
 
 export component AccentWindow inherits Window {
     title: "AccentColorizer";
@@ -20,9 +20,7 @@ export component AccentWindow inherits Window {
     in property <bool> gpu-ready;
     in property <color> preview-color: #0078D4;
     in property <string> status: "Готово к настройке";
-    in property <string> adapter: "Проверка Vulkan…";
     in property <string> version;
-    private property <bool> show-about;
 
     callback preview-changed();
     callback save();
@@ -41,7 +39,6 @@ export component AccentWindow inherits Window {
             padding: 20px;
             spacing: 10px;
             Text { text: "AccentColorizer"; color: Palette.foreground; font-size: 28px; font-weight: 650; }
-            Text { text: root.adapter; color: Palette.foreground; font-size: 12px; wrap: word-wrap; }
             Text { text: "Акцент"; color: Palette.foreground; font-size: 18px; font-weight: 650; }
             HorizontalBox {
                 padding: 0px;
@@ -106,11 +103,9 @@ export component AccentWindow inherits Window {
                 padding: 0px;
                 Button { text: "Диагностика"; enabled: !root.busy; clicked => { root.diagnose(); } }
                 Button { text: "Открыть журнал"; clicked => { root.open-log(); } }
-                Button { text: "О программе"; clicked => { root.show-about = !root.show-about; } }
                 Text { text: root.version; color: Palette.foreground; vertical-alignment: center; }
             }
             if root.diagnostics != "" : Text { text: root.diagnostics; wrap: word-wrap; color: Palette.foreground; }
-            if root.show-about : AboutSlint { preferred-height: 128px; }
         }
     }
 }
