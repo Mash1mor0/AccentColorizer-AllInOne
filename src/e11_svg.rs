@@ -1,11 +1,9 @@
-use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Write};
 use std::os::windows::fs::MetadataExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
 
 use crate::acl_journal::Entry as AclEntry;
 use crate::color::{blend_colors, Rgb};
@@ -33,9 +31,6 @@ struct SvgTemplate {
     content: String,
     theme: &'static str,
 }
-
-type Templates = Arc<[SvgTemplate]>;
-static TEMPLATES: Mutex<Option<HashMap<PathBuf, Templates>>> = Mutex::new(None);
 
 pub fn is_reparse_point(path: &Path) -> bool {
     fs::symlink_metadata(path)
@@ -273,14 +268,7 @@ pub fn ensure_junction_setup(pkg: &DiscoveredPackage) -> Result<PathBuf, String>
     Ok(storage)
 }
 
-fn get_or_load_templates(pkg: &DiscoveredPackage) -> Result<Templates, String> {
-    let mut guard = TEMPLATES.lock().unwrap();
-    let map = guard.get_or_insert_with(HashMap::new);
-
-    if let Some(list) = map.get(&pkg.images_dir) {
-        return Ok(list.clone());
-    }
-
+fn load_templates(pkg: &DiscoveredPackage) -> Result<Vec<SvgTemplate>, String> {
     let src_root = if pkg.genuine_orig_dir.exists() {
         &pkg.genuine_orig_dir
     } else {
@@ -290,10 +278,12 @@ fn get_or_load_templates(pkg: &DiscoveredPackage) -> Result<Templates, String> {
     let mut list = Vec::new();
     for (theme_name, theme_dir_name) in [("light", "theme-light"), ("dark", "theme-dark")] {
         let theme_path = src_root.join(theme_dir_name);
+        if is_reparse_point(&theme_path) { return Err(format!("Unexpected link: {}", theme_path.display())); }
         let entries = fs::read_dir(&theme_path).map_err(|e| format!("{}: {e}", theme_path.display()))?;
         for entry in entries {
                 let entry = entry.map_err(|e| e.to_string())?;
                 let path = entry.path();
+                if is_reparse_point(&path) { return Err(format!("Unexpected link: {}", path.display())); }
                 if path.extension().and_then(|s| s.to_str()) == Some("svg") {
                         let content = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
                         let file_name = entry.file_name();
@@ -311,8 +301,6 @@ fn get_or_load_templates(pkg: &DiscoveredPackage) -> Result<Templates, String> {
         return Err(format!("No SVG templates found in '{}'", src_root.display()));
     }
 
-    let list = Templates::from(list);
-    map.insert(pkg.images_dir.clone(), list.clone());
     Ok(list)
 }
 
@@ -390,7 +378,7 @@ fn apply_package(pkg: &DiscoveredPackage, light: &str, dark: &str, spotlight: &s
     } else if read_target_record(pkg)?.is_some() {
         return Err("An incomplete change exists; run revert first".into());
     }
-    let templates = get_or_load_templates(pkg)?;
+    let templates = load_templates(pkg)?;
     let source = if original.is_dir() { original } else { live };
     fs::create_dir_all(root).map_err(|e| e.to_string())?;
     if previous.exists() {
@@ -509,10 +497,6 @@ pub fn revert_e11_colorization(packages: &[DiscoveredPackage]) -> Result<usize, 
         }
         restored_count += 1;
     }
-
-    // Invalidate RAM cache so next apply will re-read fresh originals
-    let mut guard = TEMPLATES.lock().unwrap();
-    *guard = None;
 
     Ok(restored_count)
 }
