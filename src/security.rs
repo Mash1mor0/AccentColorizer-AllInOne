@@ -1,22 +1,20 @@
 use std::io;
+use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::os::windows::process::CommandExt;
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, HANDLE, LUID,
 };
 use windows_sys::Win32::Security::Authorization::{
-    GetNamedSecurityInfoW, SetEntriesInAclW, SetNamedSecurityInfoW, EXPLICIT_ACCESS_W,
-    GRANT_ACCESS, NO_MULTIPLE_TRUSTEE, SE_FILE_OBJECT, TRUSTEE_IS_SID,
-    TRUSTEE_IS_WELL_KNOWN_GROUP,
+    EXPLICIT_ACCESS_W, GRANT_ACCESS, GetNamedSecurityInfoW, NO_MULTIPLE_TRUSTEE, SE_FILE_OBJECT,
+    SetEntriesInAclW, SetNamedSecurityInfoW, TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP,
 };
 use windows_sys::Win32::Security::{
-    AdjustTokenPrivileges, GetFileSecurityW, GetSecurityDescriptorControl, GetSecurityDescriptorDacl,
-    GetSecurityDescriptorOwner, LookupPrivilegeValueW, DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
-    SE_DACL_PROTECTED,
-    OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, SE_PRIVILEGE_ENABLED,
-    TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
-    UNPROTECTED_DACL_SECURITY_INFORMATION,
+    AdjustTokenPrivileges, DACL_SECURITY_INFORMATION, GetFileSecurityW,
+    GetSecurityDescriptorControl, GetSecurityDescriptorDacl, GetSecurityDescriptorOwner,
+    LookupPrivilegeValueW, OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
+    PSECURITY_DESCRIPTOR, SE_DACL_PROTECTED, SE_PRIVILEGE_ENABLED, TOKEN_ADJUST_PRIVILEGES,
+    TOKEN_PRIVILEGES, TOKEN_QUERY, UNPROTECTED_DACL_SECURITY_INFORMATION,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
@@ -31,10 +29,7 @@ const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 #[link(name = "advapi32")]
 unsafe extern "system" {
-    fn ConvertStringSidToSidW(
-        string_sid: *const u16,
-        sid: *mut *mut std::ffi::c_void,
-    ) -> i32;
+    fn ConvertStringSidToSidW(string_sid: *const u16, sid: *mut *mut std::ffi::c_void) -> i32;
 }
 
 #[link(name = "kernel32")]
@@ -84,7 +79,11 @@ impl OwnerDaclSnapshot {
         let mut needed = 0;
         unsafe {
             GetFileSecurityW(
-                name.as_ptr(), SNAPSHOT_SECURITY, std::ptr::null_mut(), 0, &mut needed,
+                name.as_ptr(),
+                SNAPSHOT_SECURITY,
+                std::ptr::null_mut(),
+                0,
+                &mut needed,
             );
         }
         let error = io::Error::last_os_error();
@@ -94,9 +93,14 @@ impl OwnerDaclSnapshot {
         let mut descriptor = vec![0u32; (needed as usize).div_ceil(size_of::<u32>())];
         if unsafe {
             GetFileSecurityW(
-                name.as_ptr(), SNAPSHOT_SECURITY, descriptor.as_mut_ptr().cast(), needed, &mut needed,
+                name.as_ptr(),
+                SNAPSHOT_SECURITY,
+                descriptor.as_mut_ptr().cast(),
+                needed,
+                &mut needed,
             )
-        } == 0 {
+        } == 0
+        {
             return Err(io::Error::last_os_error());
         }
         Ok(Self {
@@ -108,7 +112,11 @@ impl OwnerDaclSnapshot {
 
     #[cfg(test)]
     pub(crate) fn restore(&self, path: &Path) -> io::Result<()> {
-        restore_descriptor(path, self.descriptor.as_ptr().cast_mut().cast(), self.protected)
+        restore_descriptor(
+            path,
+            self.descriptor.as_ptr().cast_mut().cast(),
+            self.protected,
+        )
     }
 
     pub(crate) fn to_sddl(&self) -> io::Result<String> {
@@ -130,34 +138,41 @@ fn descriptor_protected(desc: PSECURITY_DESCRIPTOR) -> io::Result<bool> {
 }
 
 fn restore_descriptor(path: &Path, desc: PSECURITY_DESCRIPTOR, protected: bool) -> io::Result<()> {
-        use std::os::windows::ffi::OsStrExt;
-        enable_security_privileges();
-        let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-        let inheritance = if protected {
-            PROTECTED_DACL_SECURITY_INFORMATION
-        } else {
-            UNPROTECTED_DACL_SECURITY_INFORMATION
-        };
-        let (mut owner, mut dacl) = (std::ptr::null_mut(), std::ptr::null_mut());
-        let (mut owner_defaulted, mut dacl_present, mut dacl_defaulted) = (0, 0, 0);
-        if unsafe { GetSecurityDescriptorOwner(desc, &mut owner, &mut owner_defaulted) } == 0
-            || unsafe { GetSecurityDescriptorDacl(desc, &mut dacl_present, &mut dacl, &mut dacl_defaulted) } == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        if owner.is_null() || dacl_present == 0 {
-            return Err(io::Error::other("Snapshot is missing a file owner or DACL"));
-        }
-        let result = unsafe {
-            SetNamedSecurityInfoW(
-                name.as_ptr(), SE_FILE_OBJECT, SNAPSHOT_SECURITY | inheritance,
-                owner, std::ptr::null_mut(), dacl, std::ptr::null_mut(),
-            )
-        };
-        if result != ERROR_SUCCESS {
-            return Err(io::Error::from_raw_os_error(result as i32));
-        }
-        Ok(())
+    use std::os::windows::ffi::OsStrExt;
+    enable_security_privileges();
+    let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let inheritance = if protected {
+        PROTECTED_DACL_SECURITY_INFORMATION
+    } else {
+        UNPROTECTED_DACL_SECURITY_INFORMATION
+    };
+    let (mut owner, mut dacl) = (std::ptr::null_mut(), std::ptr::null_mut());
+    let (mut owner_defaulted, mut dacl_present, mut dacl_defaulted) = (0, 0, 0);
+    if unsafe { GetSecurityDescriptorOwner(desc, &mut owner, &mut owner_defaulted) } == 0
+        || unsafe {
+            GetSecurityDescriptorDacl(desc, &mut dacl_present, &mut dacl, &mut dacl_defaulted)
+        } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    if owner.is_null() || dacl_present == 0 {
+        return Err(io::Error::other("Snapshot is missing a file owner or DACL"));
+    }
+    let result = unsafe {
+        SetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_FILE_OBJECT,
+            SNAPSHOT_SECURITY | inheritance,
+            owner,
+            std::ptr::null_mut(),
+            dacl,
+            std::ptr::null_mut(),
+        )
+    };
+    if result != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(result as i32));
+    }
+    Ok(())
 }
 
 /// Step 1: Enable required privileges in process token
@@ -211,17 +226,28 @@ pub(crate) fn grant_directory_admin(path: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     enable_security_privileges();
     let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-    let admin = get_sid(SID_ADMINISTRATORS).ok_or_else(|| io::Error::other("Cannot resolve Administrators SID"))?;
+    let admin = get_sid(SID_ADMINISTRATORS)
+        .ok_or_else(|| io::Error::other("Cannot resolve Administrators SID"))?;
     let mut descriptor = std::ptr::null_mut();
     let mut old_acl = std::ptr::null_mut();
     let status = unsafe {
-        GetNamedSecurityInfoW(name.as_ptr(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
-            std::ptr::null_mut(), std::ptr::null_mut(), &mut old_acl, std::ptr::null_mut(), &mut descriptor)
+        GetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut old_acl,
+            std::ptr::null_mut(),
+            &mut descriptor,
+        )
     };
     let _descriptor = AutoSid(descriptor);
     win_result(status)?;
     if old_acl.is_null() {
-        return Err(io::Error::other("Refusing to change a directory with a null DACL"));
+        return Err(io::Error::other(
+            "Refusing to change a directory with a null DACL",
+        ));
     }
     let mut access: EXPLICIT_ACCESS_W = unsafe { std::mem::zeroed() };
     access.grfAccessPermissions = GENERIC_ALL;
@@ -237,17 +263,35 @@ pub(crate) fn grant_directory_admin(path: &Path) -> io::Result<()> {
         return Err(io::Error::other("Got an empty administrators ACL"));
     }
     win_result(unsafe {
-        SetNamedSecurityInfoW(name.as_ptr(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION,
-            admin.0, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut())
+        SetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            admin.0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
     })?;
     win_result(unsafe {
-        SetNamedSecurityInfoW(name.as_ptr(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
-            std::ptr::null_mut(), std::ptr::null_mut(), acl, std::ptr::null_mut())
+        SetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            acl,
+            std::ptr::null_mut(),
+        )
     })
 }
 
 pub(crate) fn win_result(status: u32) -> io::Result<()> {
-    if status == ERROR_SUCCESS { Ok(()) } else { Err(io::Error::from_raw_os_error(status as i32)) }
+    if status == ERROR_SUCCESS {
+        Ok(())
+    } else {
+        Err(io::Error::from_raw_os_error(status as i32))
+    }
 }
 
 pub(crate) struct Sddl(AutoSid);
@@ -261,8 +305,13 @@ impl Sddl {
         let mut descriptor = std::ptr::null_mut();
         if unsafe {
             ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                encode_wide(s).as_ptr(), 1, &mut descriptor, std::ptr::null_mut())
-        } == 0 {
+                encode_wide(s).as_ptr(),
+                1,
+                &mut descriptor,
+                std::ptr::null_mut(),
+            )
+        } == 0
+        {
             return Err(io::Error::last_os_error());
         }
         Ok(Self(AutoSid(descriptor)))
@@ -278,8 +327,14 @@ pub(crate) fn descriptor_sddl(desc: PSECURITY_DESCRIPTOR) -> io::Result<String> 
     let mut ptr = std::ptr::null_mut();
     if unsafe {
         ConvertSecurityDescriptorToStringSecurityDescriptorW(
-            desc, 1, SNAPSHOT_SECURITY, &mut ptr, std::ptr::null_mut())
-    } == 0 {
+            desc,
+            1,
+            SNAPSHOT_SECURITY,
+            &mut ptr,
+            std::ptr::null_mut(),
+        )
+    } == 0
+    {
         return Err(io::Error::last_os_error());
     }
     let _text = AutoSid(ptr.cast());
@@ -300,9 +355,8 @@ pub fn restore_trusted_installer(path: &Path) -> Result<(), io::Error> {
     let path_str = path.to_string_lossy().to_string();
     let path_wide = encode_wide(&path_str);
 
-    let ti_sid = get_sid(SID_TRUSTED_INSTALLER).ok_or_else(|| {
-        io::Error::other("Failed to resolve TrustedInstaller SID")
-    })?;
+    let ti_sid = get_sid(SID_TRUSTED_INSTALLER)
+        .ok_or_else(|| io::Error::other("Failed to resolve TrustedInstaller SID"))?;
 
     // 1. Native API: Set owner back to TrustedInstaller and reset DACL inheritance
     let owner_res = unsafe {
@@ -327,7 +381,10 @@ pub fn restore_trusted_installer(path: &Path) -> Result<(), io::Error> {
         .stdin(Stdio::null())
         .status()?;
     if !status.success() {
-        return Err(io::Error::other(format!("Cannot reset legacy ACL on {}: {status}", path.display())));
+        return Err(io::Error::other(format!(
+            "Cannot reset legacy ACL on {}: {status}",
+            path.display()
+        )));
     }
     Ok(())
 }
@@ -337,7 +394,10 @@ pub fn restore_legacy_directory(dir: &Path) -> io::Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let path = entry?.path();
         if crate::e11_svg::is_reparse_point(&path) {
-            return Err(io::Error::other(format!("Unexpected legacy link: {}", path.display())));
+            return Err(io::Error::other(format!(
+                "Unexpected legacy link: {}",
+                path.display()
+            )));
         }
         restore_trusted_installer(&path)?;
     }
@@ -351,7 +411,10 @@ mod tests {
     #[test]
     fn snapshot_restores_original_inheritance_on_a_temporary_file() -> io::Result<()> {
         let path = std::env::temp_dir().join(format!("accent-acl-{}.txt", std::process::id()));
-        let file = std::fs::OpenOptions::new().create_new(true).write(true).open(&path)?;
+        let file = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&path)?;
         drop(file);
         let result = (|| {
             let original = OwnerDaclSnapshot::capture(&path)?;
@@ -363,7 +426,10 @@ mod tests {
             let changed = OwnerDaclSnapshot::capture(&path)?;
             assert_ne!(original.protected, changed.protected);
             original.restore(&path)?;
-            assert_eq!(original.descriptor, OwnerDaclSnapshot::capture(&path)?.descriptor);
+            assert_eq!(
+                original.descriptor,
+                OwnerDaclSnapshot::capture(&path)?.descriptor
+            );
             different.restore(&path)?;
             restore_sddl(&path, &original.to_sddl()?)?;
             let restored = OwnerDaclSnapshot::capture(&path)?;

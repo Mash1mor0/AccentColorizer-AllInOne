@@ -1,6 +1,8 @@
 use windows_sys::Win32::Graphics::Dwm::DwmGetColorizationColor;
-use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, GetModuleHandleW};
-use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RegCloseKey, RegOpenKeyExW, RegQueryValueExW, KEY_READ};
+use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows_sys::Win32::System::Registry::{
+    HKEY_CURRENT_USER, KEY_READ, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rgb {
@@ -147,8 +149,7 @@ fn get_immersive_color(name: &str) -> Option<Rgb> {
 
         let get_user_color_set_pref: FnGetImmersiveUserColorSetPreference =
             std::mem::transmute(p_pref);
-        let get_color_type_from_name: FnGetImmersiveColorTypeFromName =
-            std::mem::transmute(p_type);
+        let get_color_type_from_name: FnGetImmersiveColorTypeFromName = std::mem::transmute(p_type);
         let get_color_from_color_set_ex: FnGetImmersiveColorFromColorSetEx =
             std::mem::transmute(p_color);
 
@@ -268,6 +269,11 @@ mod tests {
             println!("Registry HSV: {:?}", c.to_hsv());
         }
         let curr = get_current_system_accent();
-        println!("Current System Accent: {:?}, Hex: {}, HSV: {:?}", curr, curr.to_hex(), curr.to_hsv());
+        println!(
+            "Current System Accent: {:?}, Hex: {}, HSV: {:?}",
+            curr,
+            curr.to_hex(),
+            curr.to_hsv()
+        );
     }
 }

@@ -8,11 +8,21 @@ pub(super) fn round_corners(bits: &mut [u8], w: usize, h: usize, radius: f32) {
     // Special case for 9-slice ListView/TreeView/Desktop selection assets (margins 3, 3, 3, 3)
     if w == 7 && h >= 7 {
         let b_idx = 3 * 4;
-        let border_pixel = [bits[b_idx], bits[b_idx + 1], bits[b_idx + 2], bits[b_idx + 3]];
+        let border_pixel = [
+            bits[b_idx],
+            bits[b_idx + 1],
+            bits[b_idx + 2],
+            bits[b_idx + 3],
+        ];
 
         let f_y = (h / 2).min(3);
         let f_idx = (f_y * w + 3) * 4;
-        let fill_pixel = [bits[f_idx], bits[f_idx + 1], bits[f_idx + 2], bits[f_idx + 3]];
+        let fill_pixel = [
+            bits[f_idx],
+            bits[f_idx + 1],
+            bits[f_idx + 2],
+            bits[f_idx + 3],
+        ];
 
         let border = if border_pixel[3] > 0 {
             border_pixel
@@ -67,11 +77,7 @@ pub(super) fn round_corners(bits: &mut [u8], w: usize, h: usize, radius: f32) {
             continue;
         }
 
-        let cy = if is_top {
-            radius
-        } else {
-            h as f32 - radius
-        };
+        let cy = if is_top { radius } else { h as f32 - radius };
         let dy = (y as f32 + 0.5) - cy;
         let dy_sq = dy * dy;
 
@@ -82,11 +88,7 @@ pub(super) fn round_corners(bits: &mut [u8], w: usize, h: usize, radius: f32) {
                 continue;
             }
 
-            let cx = if is_left {
-                radius
-            } else {
-                w as f32 - radius
-            };
+            let cx = if is_left { radius } else { w as f32 - radius };
             let dx = (x as f32 + 0.5) - cx;
             let d_sq = dx * dx + dy_sq;
 
@@ -113,7 +115,12 @@ pub(super) fn round_corners(bits: &mut [u8], w: usize, h: usize, radius: f32) {
     }
 }
 
-pub(super) fn iterate_bitmap(hbm: HBITMAP, accent_h: f64, tint_gray_fill: bool, radius: f32) -> bool {
+pub(super) fn iterate_bitmap(
+    hbm: HBITMAP,
+    accent_h: f64,
+    tint_gray_fill: bool,
+    radius: f32,
+) -> bool {
     if hbm.is_null() {
         return false;
     }
@@ -236,4 +243,3 @@ pub(super) fn iterate_light_pargb_bitmap(hbm: HBITMAP, base_accent: Rgb, radius:
         true
     }
 }
-

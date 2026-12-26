@@ -29,7 +29,8 @@ fn check_junction(pkg: &DiscoveredPackage) -> Result<(), String> {
 }
 
 pub(super) fn target_record(pkg: &DiscoveredPackage) -> PathBuf {
-    pkg.images_dir.join("contrast-standard.accentcolorizer-target")
+    pkg.images_dir
+        .join("contrast-standard.accentcolorizer-target")
 }
 
 pub(super) fn read_target_record(pkg: &DiscoveredPackage) -> Result<Option<PathBuf>, String> {
@@ -49,16 +50,27 @@ pub(super) fn read_target_record(pkg: &DiscoveredPackage) -> Result<Option<PathB
 
 pub(super) fn record_target(pkg: &DiscoveredPackage, target: &Path) -> Result<(), String> {
     let path = target_record(pkg);
-    let value = target.to_str().ok_or("Cannot record a non-Unicode junction path")?;
+    let value = target
+        .to_str()
+        .ok_or("Cannot record a non-Unicode junction path")?;
     if !target.is_absolute() {
         return Err("Cannot record a relative junction path".into());
     }
-    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&path)
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
         .map_err(|e| format!("Cannot create {}: {e}", path.display()))?;
-    if let Err(error) = file.write_all(value.as_bytes()).and_then(|()| file.sync_all()) {
+    if let Err(error) = file
+        .write_all(value.as_bytes())
+        .and_then(|()| file.sync_all())
+    {
         drop(file);
         if let Err(cleanup) = fs::remove_file(&path) {
-            return Err(format!("Cannot record {}: {error}; cleanup failed: {cleanup}", path.display()));
+            return Err(format!(
+                "Cannot record {}: {error}; cleanup failed: {cleanup}",
+                path.display()
+            ));
         }
         return Err(format!("Cannot record {}: {error}", path.display()));
     }
@@ -69,10 +81,10 @@ pub(super) fn record_target(pkg: &DiscoveredPackage, target: &Path) -> Result<()
 pub(super) fn normal_dos_path(path: &Path) -> &Path {
     use std::path::{Component, Prefix};
     match path.components().next() {
-        Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::VerbatimDisk(_)) =>
-            path.to_str()
-                .and_then(|value| value.strip_prefix(r"\\?\"))
-                .map_or(path, Path::new),
+        Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::VerbatimDisk(_)) => path
+            .to_str()
+            .and_then(|value| value.strip_prefix(r"\\?\"))
+            .map_or(path, Path::new),
         _ => path,
     }
 }
@@ -90,7 +102,11 @@ pub(super) fn restore_target(pkg: &DiscoveredPackage) -> Result<PathBuf, String>
         None => {
             // Legacy installations can only be identified while their original target
             // still resolves to this executable's storage directory.
-            check_junction(pkg).map_err(|e| format!("Legacy junction: run recovery from the original installation directory. {e}"))?;
+            check_junction(pkg).map_err(|e| {
+                format!(
+                    "Legacy junction: run recovery from the original installation directory. {e}"
+                )
+            })?;
             Ok(local_storage(pkg))
         }
     }
@@ -102,7 +118,10 @@ pub fn ensure_junction_setup(pkg: &DiscoveredPackage) -> Result<PathBuf, String>
     let original = &pkg.genuine_orig_dir;
     let linked = is_reparse_point(live);
     if is_reparse_point(original) || (linked && !original.is_dir()) {
-        return Err(format!("Missing or invalid original: {}", original.display()));
+        return Err(format!(
+            "Missing or invalid original: {}",
+            original.display()
+        ));
     }
     if linked {
         check_junction(pkg)?;
@@ -113,9 +132,15 @@ pub fn ensure_junction_setup(pkg: &DiscoveredPackage) -> Result<PathBuf, String>
             restore_target(pkg)?;
         }
     } else if live.exists() && original.exists() {
-        return Err(format!("Both original and active folders exist. Preserving both: {}", live.display()));
+        return Err(format!(
+            "Both original and active folders exist. Preserving both: {}",
+            live.display()
+        ));
     } else if read_target_record(pkg)?.is_some() {
-        return Err(format!("An incomplete change exists in {}. Run revert first.", pkg.images_dir.display()));
+        return Err(format!(
+            "An incomplete change exists in {}. Run revert first.",
+            pkg.images_dir.display()
+        ));
     }
 
     if !storage.is_dir() || is_reparse_point(&storage) {
@@ -125,17 +150,21 @@ pub fn ensure_junction_setup(pkg: &DiscoveredPackage) -> Result<PathBuf, String>
         if original.exists() {
             return Err("Original exists without a junction; run revert first".into());
         }
-        AclEntry::save(&pkg.images_dir, live).map_err(|e| format!("Cannot save original ACL: {e}"))?;
+        AclEntry::save(&pkg.images_dir, live)
+            .map_err(|e| format!("Cannot save original ACL: {e}"))?;
         let install = (|| -> Result<(), String> {
             crate::security::grant_directory_admin(&pkg.images_dir).map_err(|e| e.to_string())?;
             crate::security::grant_directory_admin(live).map_err(|e| e.to_string())?;
-            fs::rename(live, original).map_err(|e| format!("Cannot back up {}: {e}", live.display()))?;
+            fs::rename(live, original)
+                .map_err(|e| format!("Cannot back up {}: {e}", live.display()))?;
             record_target(pkg, &storage)?;
             create_junction(live, &storage).map_err(|e| format!("Cannot create junction: {e}"))
         })();
         if let Err(error) = install {
             if let Err(rollback) = revert_e11_colorization(std::slice::from_ref(pkg)) {
-                return Err(format!("{error}; rollback failed: {rollback}. ACL journal retained."));
+                return Err(format!(
+                    "{error}; rollback failed: {rollback}. ACL journal retained."
+                ));
             }
             return Err(error);
         }
@@ -149,7 +178,10 @@ pub(super) fn restore_svg_directory(pkg: &DiscoveredPackage) -> Result<bool, Str
     let linked = is_reparse_point(live);
     if !original.is_dir() || is_reparse_point(original) {
         if linked {
-            return Err(format!("Missing or invalid original: {}", original.display()));
+            return Err(format!(
+                "Missing or invalid original: {}",
+                original.display()
+            ));
         }
         return Ok(false);
     }
@@ -172,4 +204,3 @@ pub(super) fn restore_svg_directory(pkg: &DiscoveredPackage) -> Result<bool, Str
     }
     Ok(true)
 }
-

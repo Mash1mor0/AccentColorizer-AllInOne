@@ -3,16 +3,16 @@ mod integration;
 mod junction;
 use junction::*;
 mod templates;
-use templates::*;
 use std::fs;
 use std::io::{self, Write};
 use std::os::windows::fs::MetadataExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use templates::*;
 
 use crate::acl_journal::Entry as AclEntry;
-use crate::color::{blend_colors, Rgb};
+use crate::color::{Rgb, blend_colors};
 use crate::system::get_exe_dir;
 
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x00000400;
@@ -43,7 +43,9 @@ fn grant_app_packages_read(dir: &Path) -> io::Result<()> {
             .stderr(Stdio::null())
             .status()?;
         if !status.success() {
-            return Err(io::Error::other(format!("icacls failed for {trustee}: {status}")));
+            return Err(io::Error::other(format!(
+                "icacls failed for {trustee}: {status}"
+            )));
         }
     }
     Ok(())
@@ -104,7 +106,10 @@ fn copy_other_assets(root: &Path, src: &Path, dst: &Path) -> io::Result<()> {
         let from = entry.path();
         let to = dst.join(entry.file_name());
         if is_reparse_point(&from) {
-            return Err(io::Error::other(format!("Refusing to copy a reparse point: {}", from.display())));
+            return Err(io::Error::other(format!(
+                "Refusing to copy a reparse point: {}",
+                from.display()
+            )));
         }
         if ty.is_dir() {
             copy_other_assets(root, &from, &to)?;
@@ -116,7 +121,9 @@ fn copy_other_assets(root: &Path, src: &Path, dst: &Path) -> io::Result<()> {
 }
 
 fn local_storage(pkg: &DiscoveredPackage) -> PathBuf {
-    get_exe_dir().join("contrast-standard").join(&pkg.package_name)
+    get_exe_dir()
+        .join("contrast-standard")
+        .join(&pkg.package_name)
 }
 
 pub(crate) fn diagnose(pkg: &DiscoveredPackage, light: Rgb, dark: Rgb) -> Result<String, String> {
@@ -124,14 +131,19 @@ pub(crate) fn diagnose(pkg: &DiscoveredPackage, light: Rgb, dark: Rgb) -> Result
     if !is_reparse_point(live) {
         return if pkg.genuine_orig_dir.exists() || read_target_record(pkg)?.is_some() {
             Err("Конфликт папок или незавершённое восстановление".into())
-        } else { Ok("Штатная папка Windows".into()) };
+        } else {
+            Ok("Штатная папка Windows".into())
+        };
     }
     if !pkg.genuine_orig_dir.is_dir() || is_reparse_point(&pkg.genuine_orig_dir) {
         return Err("Исходный каталог недоступен".into());
     }
     let target = fs::read_link(live).map_err(|e| e.to_string())?;
     if read_target_record(pkg)?.is_none() {
-        return Ok(format!("Ссылка без записи о цели. Проверьте прежнюю установку: {}", target.display()));
+        return Ok(format!(
+            "Ссылка без записи о цели. Проверьте прежнюю установку: {}",
+            target.display()
+        ));
     }
     let active = restore_target(pkg)?;
     if !active.is_dir() || is_reparse_point(&active) {
@@ -141,9 +153,22 @@ pub(crate) fn diagnose(pkg: &DiscoveredPackage, light: Rgb, dark: Rgb) -> Result
         return Ok(format!("Другая установка: {}", active.display()));
     }
     let light = light.to_hex();
-    let templates = load_templates(pkg, &light, &dark.to_hex(), &blend_colors(SPOTLIGHT_DARK_BASE, &light, 82))?;
+    let templates = load_templates(
+        pkg,
+        &light,
+        &dark.to_hex(),
+        &blend_colors(SPOTLIGHT_DARK_BASE, &light, 82),
+    )?;
     let matches = matches_templates(&active, &templates).map_err(|e| e.to_string())?;
-    Ok(format!("{} SVG · {}", templates.len(), if matches { "соответствуют выбранной палитре" } else { "есть отличия от выбранной палитры" }))
+    Ok(format!(
+        "{} SVG · {}",
+        templates.len(),
+        if matches {
+            "соответствуют выбранной палитре"
+        } else {
+            "есть отличия от выбранной палитры"
+        }
+    ))
 }
 
 pub fn apply_e11_colorization(
@@ -159,9 +184,18 @@ pub fn apply_e11_colorization(
 
     for pkg in packages {
         let started = std::time::Instant::now();
-        let written = apply_package(pkg, &target_light_hex, &target_dark_hex, &target_spotlight_hex)?;
+        let written = apply_package(
+            pkg,
+            &target_light_hex,
+            &target_dark_hex,
+            &target_spotlight_hex,
+        )?;
         if written > 0 {
-            crate::log_info!("{}: published {written} SVG in {:?}", pkg.package_name, started.elapsed());
+            crate::log_info!(
+                "{}: published {written} SVG in {:?}",
+                pkg.package_name,
+                started.elapsed()
+            );
         }
         total_modified += written;
     }
@@ -176,13 +210,17 @@ fn rename_staged_set(stage: &Path, active: &Path, previous: &Path) -> io::Result
     let had_active = active.is_dir();
     if had_active {
         if previous.exists() {
-            return Err(io::Error::other("An older resource set still needs cleanup"));
+            return Err(io::Error::other(
+                "An older resource set still needs cleanup",
+            ));
         }
         fs::rename(active, previous)?;
     }
     if let Err(error) = fs::rename(stage, active) {
         if had_active && let Err(rollback) = fs::rename(previous, active) {
-            return Err(io::Error::other(format!("{error}; rollback failed: {rollback}")));
+            return Err(io::Error::other(format!(
+                "{error}; rollback failed: {rollback}"
+            )));
         }
         return Err(error);
     }
@@ -191,7 +229,9 @@ fn rename_staged_set(stage: &Path, active: &Path, previous: &Path) -> io::Result
 
 fn remove_generated_set(root: &Path, dir: &Path) -> io::Result<()> {
     // Only delete a direct, non-reparse child of the verified resource root.
-    if dir.parent() != Some(root) || is_reparse_point(root) || is_reparse_point(dir)
+    if dir.parent() != Some(root)
+        || is_reparse_point(root)
+        || is_reparse_point(dir)
         || fs::canonicalize(dir)?.parent() != Some(fs::canonicalize(root)?.as_path())
     {
         return Err(io::Error::other("Unsafe resource cleanup path"));
@@ -199,11 +239,20 @@ fn remove_generated_set(root: &Path, dir: &Path) -> io::Result<()> {
     fs::remove_dir_all(dir)
 }
 
-fn apply_package(pkg: &DiscoveredPackage, light: &str, dark: &str, spotlight: &str) -> Result<usize, String> {
+fn apply_package(
+    pkg: &DiscoveredPackage,
+    light: &str,
+    dark: &str,
+    spotlight: &str,
+) -> Result<usize, String> {
     let live = &pkg.contrast_standard_dir;
     let original = &pkg.genuine_orig_dir;
-    if is_reparse_point(original) || (live.exists() && !is_reparse_point(live) && original.exists()) {
-        return Err(format!("Unexpected original or active directory: {}", live.display()));
+    if is_reparse_point(original) || (live.exists() && !is_reparse_point(live) && original.exists())
+    {
+        return Err(format!(
+            "Unexpected original or active directory: {}",
+            live.display()
+        ));
     }
     let active = local_storage(pkg);
     let root = active.parent().ok_or("Missing resource root")?;
@@ -216,20 +265,30 @@ fn apply_package(pkg: &DiscoveredPackage, light: &str, dark: &str, spotlight: &s
         // Validate the link before recovering or changing local resource files.
         let target = restore_target(pkg)?;
         if normal_dos_path(&target) != normal_dos_path(&active) {
-            return Err("SVG resources belong to another executable location; run revert first".into());
+            return Err(
+                "SVG resources belong to another executable location; run revert first".into(),
+            );
         }
         if !active.exists() && previous.is_dir() && !is_reparse_point(&previous) {
-            fs::rename(&previous, &active).map_err(|e| format!("Cannot recover previous resources: {e}"))?;
+            fs::rename(&previous, &active)
+                .map_err(|e| format!("Cannot recover previous resources: {e}"))?;
         }
-        if !original.is_dir() { return Err("Missing original SVG directory".into()); }
-        if active.exists() { ensure_junction_setup(pkg)?; }
+        if !original.is_dir() {
+            return Err("Missing original SVG directory".into());
+        }
+        if active.exists() {
+            ensure_junction_setup(pkg)?;
+        }
     } else if read_target_record(pkg)?.is_some() {
         return Err("An incomplete change exists; run revert first".into());
     }
     let templates = load_templates(pkg, light, dark, spotlight)?;
-    if linked && matches_templates(&active, &templates).map_err(|e| format!("Cannot verify SVG: {e}"))? {
+    if linked
+        && matches_templates(&active, &templates).map_err(|e| format!("Cannot verify SVG: {e}"))?
+    {
         if previous.exists() {
-            remove_generated_set(root, &previous).map_err(|e| format!("Cannot clean previous SVG: {e}"))?;
+            remove_generated_set(root, &previous)
+                .map_err(|e| format!("Cannot clean previous SVG: {e}"))?;
         }
         return Ok(0);
     }
@@ -237,24 +296,34 @@ fn apply_package(pkg: &DiscoveredPackage, light: &str, dark: &str, spotlight: &s
     fs::create_dir_all(root).map_err(|e| e.to_string())?;
     if previous.exists() {
         if !active.is_dir() {
-            return Err(format!("Previous resources preserved at {}", previous.display()));
+            return Err(format!(
+                "Previous resources preserved at {}",
+                previous.display()
+            ));
         }
         remove_generated_set(root, &previous).map_err(|e| e.to_string())?;
     }
 
     static STAGE_ID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let stage = root.join(format!(".stage-{}-{}", std::process::id(),
-        STAGE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let stage = root.join(format!(
+        ".stage-{}-{}",
+        std::process::id(),
+        STAGE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     fs::create_dir(&stage).map_err(|e| e.to_string())?;
     let result = (|| -> Result<usize, String> {
-        grant_app_packages_read(&stage).map_err(|e| format!("Cannot grant access to staged resources: {e}"))?;
-        copy_other_assets(source, source, &stage).map_err(|e| format!("Cannot stage {}: {e}", source.display()))?;
+        grant_app_packages_read(&stage)
+            .map_err(|e| format!("Cannot grant access to staged resources: {e}"))?;
+        copy_other_assets(source, source, &stage)
+            .map_err(|e| format!("Cannot stage {}: {e}", source.display()))?;
         for t in templates.iter() {
             let path = stage.join(&t.rel_path);
-            fs::File::create(&path).and_then(|mut f| {
-                f.write_all(t.content.as_bytes())?;
-                f.sync_all()
-            }).map_err(|e| format!("Cannot stage {}: {e}", path.display()))?;
+            fs::File::create(&path)
+                .and_then(|mut f| {
+                    f.write_all(t.content.as_bytes())?;
+                    f.sync_all()
+                })
+                .map_err(|e| format!("Cannot stage {}: {e}", path.display()))?;
         }
         rename_staged_set(&stage, &active, &previous)
             .map_err(|e| format!("Cannot publish {}: {e}", pkg.package_name))?;
@@ -262,9 +331,11 @@ fn apply_package(pkg: &DiscoveredPackage, light: &str, dark: &str, spotlight: &s
             // On a failed first installation, put the unpublished local set
             // back as well, unless a surviving junction is still using it.
             if !is_reparse_point(live) {
-                fs::rename(&active, &stage).map_err(|e| format!("{error}; cannot roll back local resources: {e}"))?;
+                fs::rename(&active, &stage)
+                    .map_err(|e| format!("{error}; cannot roll back local resources: {e}"))?;
                 if previous.is_dir() {
-                    fs::rename(&previous, &active).map_err(|e| format!("{error}; previous resources retained: {e}"))?;
+                    fs::rename(&previous, &active)
+                        .map_err(|e| format!("{error}; previous resources retained: {e}"))?;
                 }
             }
             return Err(error);
@@ -273,13 +344,20 @@ fn apply_package(pkg: &DiscoveredPackage, light: &str, dark: &str, spotlight: &s
     })();
 
     if let Err(e) = result {
-        if stage.is_dir() && let Err(cleanup) = remove_generated_set(root, &stage) {
+        if stage.is_dir()
+            && let Err(cleanup) = remove_generated_set(root, &stage)
+        {
             return Err(format!("{e}; stage cleanup failed: {cleanup}"));
         }
         return Err(e);
     }
-    if previous.is_dir() && let Err(e) = remove_generated_set(root, &previous) {
-        crate::log_err!("[E11 SVG] Previous resources kept at {}: {e}", previous.display());
+    if previous.is_dir()
+        && let Err(e) = remove_generated_set(root, &previous)
+    {
+        crate::log_err!(
+            "[E11 SVG] Previous resources kept at {}: {e}",
+            previous.display()
+        );
     }
     result
 }
@@ -293,10 +371,13 @@ pub fn revert_e11_colorization(packages: &[DiscoveredPackage]) -> Result<usize, 
         if live.exists() && !is_reparse_point(live) && original.exists() {
             return Err(format!("Refusing to replace directory: {}", live.display()));
         }
-        let acl = AclEntry::load(&pkg.images_dir).map_err(|e| format!("Cannot read ACL journal: {e}"))?;
+        let acl =
+            AclEntry::load(&pkg.images_dir).map_err(|e| format!("Cannot read ACL journal: {e}"))?;
         if let Some(entry) = &acl {
             let identity_path = if original.exists() { original } else { live };
-            entry.verify(&pkg.images_dir, identity_path).map_err(|e| format!("Cannot validate ACL journal: {e}"))?;
+            entry
+                .verify(&pkg.images_dir, identity_path)
+                .map_err(|e| format!("Cannot validate ACL journal: {e}"))?;
         }
         if !restore_svg_directory(pkg)? && acl.is_none() {
             continue;
@@ -307,12 +388,18 @@ pub fn revert_e11_colorization(packages: &[DiscoveredPackage]) -> Result<usize, 
         };
         record_cleanup.map_err(|e| format!("Cannot remove junction record: {e}"))?;
         if let Some(entry) = acl {
-            entry.restore(&pkg.images_dir, live).map_err(|e| format!("Cannot restore original ACL: {e}"))?;
+            entry
+                .restore(&pkg.images_dir, live)
+                .map_err(|e| format!("Cannot restore original ACL: {e}"))?;
         } else {
             // Legacy installs never recorded their original descriptor.
-            crate::log_info!("Legacy installation: restoring inherited permissions for {}", live.display());
+            crate::log_info!(
+                "Legacy installation: restoring inherited permissions for {}",
+                live.display()
+            );
             crate::security::restore_legacy_directory(live).map_err(|e| e.to_string())?;
-            crate::security::restore_trusted_installer(&pkg.images_dir).map_err(|e| e.to_string())?;
+            crate::security::restore_trusted_installer(&pkg.images_dir)
+                .map_err(|e| e.to_string())?;
         }
         restored_count += 1;
     }
@@ -330,7 +417,10 @@ mod tests {
         fs::create_dir(&root)?;
         fs::create_dir(root.join("theme-light"))?;
         fs::create_dir(root.join("theme-dark"))?;
-        let templates = [SvgTemplate { rel_path: "theme-light/a.svg".into(), content: "correct".into() }];
+        let templates = [SvgTemplate {
+            rel_path: "theme-light/a.svg".into(),
+            content: "correct".into(),
+        }];
         let icon = root.join(&templates[0].rel_path);
         assert!(!matches_templates(&root, &templates)?);
         fs::write(&icon, "corrupt")?;
@@ -344,8 +434,10 @@ mod tests {
 
     #[test]
     fn mixed_case_colors_preserve_unicode() {
-        assert_eq!(replace_color_ignore_case("А #4Cc2Ff #4cc2FF #я", DEFAULT_DARK_HEX, "#123456"),
-            "А #123456 #123456 #я");
+        assert_eq!(
+            replace_color_ignore_case("А #4Cc2Ff #4cc2FF #я", DEFAULT_DARK_HEX, "#123456"),
+            "А #123456 #123456 #я"
+        );
     }
 
     #[test]
@@ -369,7 +461,10 @@ mod tests {
 
         create_junction(&pkg.contrast_standard_dir, &foreign).unwrap();
         assert!(restore_svg_directory(&pkg).is_err());
-        assert_eq!(fs::read_to_string(pkg.contrast_standard_dir.join("keep.txt")).unwrap(), "untouched");
+        assert_eq!(
+            fs::read_to_string(pkg.contrast_standard_dir.join("keep.txt")).unwrap(),
+            "untouched"
+        );
         fs::remove_dir(&pkg.contrast_standard_dir).unwrap();
 
         create_junction(&pkg.contrast_standard_dir, &ours).unwrap();
@@ -381,7 +476,10 @@ mod tests {
         record_target(&pkg, &ours).unwrap();
         assert!(restore_svg_directory(&pkg).unwrap());
         assert!(!pkg.genuine_orig_dir.exists());
-        assert_eq!(fs::read_to_string(pkg.contrast_standard_dir.join("sample.svg")).unwrap(), "original");
+        assert_eq!(
+            fs::read_to_string(pkg.contrast_standard_dir.join("sample.svg")).unwrap(),
+            "original"
+        );
 
         fs::remove_file(target_record(&pkg)).unwrap();
         fs::remove_file(pkg.contrast_standard_dir.join("sample.svg")).unwrap();

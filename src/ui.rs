@@ -34,7 +34,9 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let weak = ui.as_weak();
     ui.on_preview_changed(move || {
-        if let Some(ui) = weak.upgrade() { preview(&ui); }
+        if let Some(ui) = weak.upgrade() {
+            preview(&ui);
+        }
     });
     preview(&ui);
 
@@ -42,7 +44,9 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     ui.on_save(move || {
         if let Some(ui) = weak.upgrade() {
             match from_window(&ui).and_then(|s| s.save().map_err(|e| e.to_string())) {
-                Ok(()) => ui.set_status("Настройки сохранены. Автозапуск обновляется отдельной кнопкой.".into()),
+                Ok(()) => ui.set_status(
+                    "Настройки сохранены. Автозапуск обновляется отдельной кнопкой.".into(),
+                ),
                 Err(e) => ui.set_status(e.into()),
             }
         }
@@ -50,8 +54,10 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     let weak = ui.as_weak();
     ui.on_open_log(move || {
         crate::log_info!("Opening diagnostics");
-        if let Err(e) = system::log_path().and_then(|path| std::process::Command::new("notepad.exe").arg(path).spawn())
-            && let Some(ui) = weak.upgrade() {
+        if let Err(e) = system::log_path()
+            .and_then(|path| std::process::Command::new("notepad.exe").arg(path).spawn())
+            && let Some(ui) = weak.upgrade()
+        {
             ui.set_status(format!("Не удалось открыть журнал: {e}").into());
         }
     });
@@ -60,18 +66,32 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         let Some(ui) = weak.upgrade() else { return };
         let settings = match from_window(&ui) {
             Ok(s) => s,
-            Err(e) => { ui.set_status(e.into()); return; }
+            Err(e) => {
+                ui.set_status(e.into());
+                return;
+            }
         };
         ui.set_busy(true);
         let weak = ui.as_weak();
         std::thread::spawn(move || {
             let theme = crate::theme::Theme::read(settings.config.custom_accent_hex.as_deref());
-            let mut lines = vec![format!("Палитра {} / {} · Высокая контрастность: {}",
-                theme.light.to_hex(), theme.dark.to_hex(), if theme.high_contrast { "да" } else { "нет" })];
+            let mut lines = vec![format!(
+                "Палитра {} / {} · Высокая контрастность: {}",
+                theme.light.to_hex(),
+                theme.dark.to_hex(),
+                if theme.high_contrast {
+                    "да"
+                } else {
+                    "нет"
+                }
+            )];
             let packages = crate::e11_svg::find_e11_packages();
-            if packages.is_empty() { lines.push("Пакеты SVG не найдены".into()); }
+            if packages.is_empty() {
+                lines.push("Пакеты SVG не найдены".into());
+            }
             for pkg in packages {
-                let state = crate::e11_svg::diagnose(&pkg, theme.light, theme.dark).unwrap_or_else(|e| e);
+                let state =
+                    crate::e11_svg::diagnose(&pkg, theme.light, theme.dark).unwrap_or_else(|e| e);
                 lines.push(format!("{}: {state}", pkg.package_name));
             }
             let _ = weak.upgrade_in_event_loop(move |ui| {
@@ -82,7 +102,11 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     });
     let connect = |action| {
         let weak = ui.as_weak();
-        move || { if let Some(ui) = weak.upgrade() { dispatch(&ui, action); } }
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                dispatch(&ui, action);
+            }
+        }
     };
     ui.on_apply(connect(Action::Apply));
     ui.on_revert(connect(Action::Revert));
@@ -94,47 +118,80 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     let weak = ui.as_weak();
     let init_error = Rc::new(RefCell::new(None::<String>));
     let renderer_error = init_error.clone();
-    ui.window().set_rendering_notifier(move |state, api| {
-        if !matches!(state, RenderingState::RenderingSetup) { return; }
-        let GraphicsAPI::WGPU30 { device, .. } = api else {
-            *renderer_error.borrow_mut() = Some("Графический бэкенд не является wgpu.".into());
-            let _ = slint::quit_event_loop();
-            return;
-        };
-        let info = device.adapter_info();
-        if info.backend != wgpu::Backend::Vulkan
-            || !matches!(info.device_type, wgpu::DeviceType::IntegratedGpu | wgpu::DeviceType::DiscreteGpu)
-        {
-            *renderer_error.borrow_mut() = Some(format!("Нужна аппаратная видеокарта Vulkan. Обнаружено: {} ({:?}, {:?}).",
-                info.name, info.backend, info.device_type));
-            let _ = slint::quit_event_loop();
-            return;
-        }
-        let _ = weak.upgrade_in_event_loop(move |ui| {
-            ui.set_adapter(format!("Vulkan • {}", info.name).into());
-            ui.set_gpu_ready(true);
-        });
-    }).map_err(|e| format!("Не удалось проверить графический бэкенд: {e:?}"))?;
+    ui.window()
+        .set_rendering_notifier(move |state, api| {
+            if !matches!(state, RenderingState::RenderingSetup) {
+                return;
+            }
+            let GraphicsAPI::WGPU30 { device, .. } = api else {
+                *renderer_error.borrow_mut() = Some("Графический бэкенд не является wgpu.".into());
+                let _ = slint::quit_event_loop();
+                return;
+            };
+            let info = device.adapter_info();
+            if info.backend != wgpu::Backend::Vulkan
+                || !matches!(
+                    info.device_type,
+                    wgpu::DeviceType::IntegratedGpu | wgpu::DeviceType::DiscreteGpu
+                )
+            {
+                *renderer_error.borrow_mut() = Some(format!(
+                    "Нужна аппаратная видеокарта Vulkan. Обнаружено: {} ({:?}, {:?}).",
+                    info.name, info.backend, info.device_type
+                ));
+                let _ = slint::quit_event_loop();
+                return;
+            }
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                ui.set_adapter(format!("Vulkan • {}", info.name).into());
+                ui.set_gpu_ready(true);
+            });
+        })
+        .map_err(|e| format!("Не удалось проверить графический бэкенд: {e:?}"))?;
 
     ui.run()?;
-    if let Some(error) = init_error.borrow_mut().take() { return Err(error.into()); }
+    if let Some(error) = init_error.borrow_mut().take() {
+        return Err(error.into());
+    }
     Ok(())
 }
 
 pub(crate) fn recover() -> i32 {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{IDYES, MB_DEFBUTTON2, MB_YESNO, MB_OK, MessageBoxW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IDYES, MB_DEFBUTTON2, MB_OK, MB_YESNO, MessageBoxW,
+    };
     let caption = encode_wide("AccentColorizer");
-    let question = encode_wide("Остановить фоновый процесс и восстановить SVG и системные цвета? Для старой установки запустите программу из исходной папки.");
-    if unsafe { MessageBoxW(std::ptr::null_mut(), question.as_ptr(), caption.as_ptr(), MB_YESNO | MB_DEFBUTTON2) } != IDYES {
+    let question = encode_wide(
+        "Остановить фоновый процесс и восстановить SVG и системные цвета? Для старой установки запустите программу из исходной папки.",
+    );
+    if unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            question.as_ptr(),
+            caption.as_ptr(),
+            MB_YESNO | MB_DEFBUTTON2,
+        )
+    } != IDYES
+    {
         return 2;
     }
     for action in [Action::Stop, Action::Revert] {
-        let request = Request { action, settings: Settings::default() };
+        let request = Request {
+            action,
+            settings: Settings::default(),
+        };
         let result = system::launch_worker(&request.argument(), u32::MAX);
-        if action == Action::Stop && matches!(result, Ok(Some(0 | 15 | 20))) { continue; }
-        let code = match &result { Ok(Some(code)) => *code as i32, _ => 1 };
+        if action == Action::Stop && matches!(result, Ok(Some(0 | 15 | 20))) {
+            continue;
+        }
+        let code = match &result {
+            Ok(Some(code)) => *code as i32,
+            _ => 1,
+        };
         let text = encode_wide(&result_text(action, result));
-        unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), caption.as_ptr(), MB_OK); }
+        unsafe {
+            MessageBoxW(std::ptr::null_mut(), text.as_ptr(), caption.as_ptr(), MB_OK);
+        }
         return code;
     }
     unreachable!()
@@ -142,10 +199,17 @@ pub(crate) fn recover() -> i32 {
 
 pub(crate) fn show_startup_error(error: &dyn std::error::Error) {
     let caption = encode_wide("AccentColorizer");
-    let text = encode_wide(&format!("Не удалось запустить окно с аппаратным Vulkan.\n\n{error}\n\nДля восстановления запустите AccentColorizer.exe --recover"));
+    let text = encode_wide(&format!(
+        "Не удалось запустить окно с аппаратным Vulkan.\n\n{error}\n\nДля восстановления запустите AccentColorizer.exe --recover"
+    ));
     unsafe {
         use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
-        MessageBoxW(std::ptr::null_mut(), text.as_ptr(), caption.as_ptr(), MB_OK | MB_ICONERROR);
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            caption.as_ptr(),
+            MB_OK | MB_ICONERROR,
+        );
     }
 }
 
@@ -166,7 +230,11 @@ fn preview(ui: &AccentWindow) {
         Rgb::from_hex(&ui.get_hex_color())
     } else {
         let theme = crate::theme::Theme::read(None);
-        Some(if theme.apps_dark { theme.dark } else { theme.light })
+        Some(if theme.apps_dark {
+            theme.dark
+        } else {
+            theme.light
+        })
     };
     if let Some(color) = color {
         let hex = color.to_hex();
@@ -187,11 +255,22 @@ fn from_window(ui: &AccentWindow) -> Result<Settings, String> {
 }
 
 fn dispatch(ui: &AccentWindow, action: Action) {
-    if ui.get_busy() || !ui.get_gpu_ready() { return; }
-    let settings = if matches!(action, Action::Apply | Action::Watch | Action::EnableAutostart) {
-        match from_window(ui).and_then(|s| { s.save().map_err(|e| e.to_string())?; Ok(s) }) {
+    if ui.get_busy() || !ui.get_gpu_ready() {
+        return;
+    }
+    let settings = if matches!(
+        action,
+        Action::Apply | Action::Watch | Action::EnableAutostart
+    ) {
+        match from_window(ui).and_then(|s| {
+            s.save().map_err(|e| e.to_string())?;
+            Ok(s)
+        }) {
             Ok(settings) => settings,
-            Err(e) => { ui.set_status(e.into()); return; }
+            Err(e) => {
+                ui.set_status(e.into());
+                return;
+            }
         }
     } else {
         // Recovery is always available, even with an invalid unsaved color.
@@ -205,7 +284,11 @@ fn dispatch(ui: &AccentWindow, action: Action) {
     let weak = ui.as_weak();
     std::thread::spawn(move || {
         let request = Request { action, settings };
-        let timeout = if action == Action::Watch { 1_500 } else { u32::MAX };
+        let timeout = if action == Action::Watch {
+            1_500
+        } else {
+            u32::MAX
+        };
         let result = system::launch_worker(&request.argument(), timeout);
         let message = result_text(action, result);
         let _ = weak.upgrade_in_event_loop(move |ui| {

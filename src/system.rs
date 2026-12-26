@@ -3,18 +3,22 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, GetLastError, HWND, WAIT_OBJECT_0, WAIT_TIMEOUT, ERROR_ALREADY_EXISTS, HANDLE, SYSTEMTIME,
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, SYSTEMTIME, WAIT_OBJECT_0,
+    WAIT_TIMEOUT,
 };
-use windows_sys::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+use windows_sys::Win32::Security::{
+    GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
+};
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::Threading::{
     CreateMutexW, GetCurrentProcess, GetExitCodeProcess, OpenProcessToken, WaitForSingleObject,
 };
-use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SHELLEXECUTEINFOW, SEE_MASK_NOCLOSEPROCESS, SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    SendMessageTimeoutW, SW_HIDE,
+use windows_sys::Win32::UI::Shell::{
+    SEE_MASK_NOCLOSEPROCESS, SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, SHELLEXECUTEINFOW,
+    ShellExecuteExW,
 };
+use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, SendMessageTimeoutW};
 
 use crate::color::encode_wide;
 
@@ -115,13 +119,18 @@ pub(crate) fn launch_worker(argument: &str, observe_ms: u32) -> std::io::Result<
         return Err(std::io::Error::last_os_error());
     }
     if request.hProcess.is_null() {
-        return Err(std::io::Error::other("Windows did not return a worker process handle"));
+        return Err(std::io::Error::other(
+            "Windows did not return a worker process handle",
+        ));
     }
     let result = match unsafe { WaitForSingleObject(request.hProcess, observe_ms) } {
         WAIT_OBJECT_0 => {
             let mut exit = 0;
-            if unsafe { GetExitCodeProcess(request.hProcess, &mut exit) } != 0 { Ok(Some(exit)) }
-            else { Err(std::io::Error::last_os_error()) }
+            if unsafe { GetExitCodeProcess(request.hProcess, &mut exit) } != 0 {
+                Ok(Some(exit))
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
         }
         WAIT_TIMEOUT => Ok(None),
         _ => Err(std::io::Error::last_os_error()),
@@ -142,7 +151,10 @@ impl InstanceLock {
         }
         let lock = Self(handle);
         if status == ERROR_ALREADY_EXISTS {
-            return Err(std::io::Error::new(std::io::ErrorKind::WouldBlock, "another instance is active"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WouldBlock,
+                "another instance is active",
+            ));
         }
         Ok(lock)
     }
@@ -178,18 +190,30 @@ impl OperationLock {
 pub fn restart_explorer() -> std::io::Result<()> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
     let mut pid = 0;
-    unsafe { GetWindowThreadProcessId(GetShellWindow(), &mut pid); }
-    if pid == 0 { return Err(std::io::Error::other("No desktop shell")); }
+    unsafe {
+        GetWindowThreadProcessId(GetShellWindow(), &mut pid);
+    }
+    if pid == 0 {
+        return Err(std::io::Error::other("No desktop shell"));
+    }
     const CREATE_NO_WINDOW: u32 = 0x08000000;
     // Taskkill explorer.exe
     let status = Command::new("taskkill")
-        .args(["/F", "/PID", &pid.to_string(), "/FI", "IMAGENAME eq explorer.exe"])
+        .args([
+            "/F",
+            "/PID",
+            &pid.to_string(),
+            "/FI",
+            "IMAGENAME eq explorer.exe",
+        ])
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()?;
-    if !status.success() { return Err(std::io::Error::other(format!("taskkill: {status}"))); }
+    if !status.success() {
+        return Err(std::io::Error::other(format!("taskkill: {status}")));
+    }
 
     // Small delay
     std::thread::sleep(std::time::Duration::from_millis(500));
@@ -204,7 +228,8 @@ pub fn restart_explorer() -> std::io::Result<()> {
 }
 
 pub fn broadcast_theme_refresh() {
-    const HWND_BROADCAST: windows_sys::Win32::Foundation::HWND = 0xFFFF as windows_sys::Win32::Foundation::HWND;
+    const HWND_BROADCAST: windows_sys::Win32::Foundation::HWND =
+        0xFFFF as windows_sys::Win32::Foundation::HWND;
     const SMTO_ABORTIFHUNG: u32 = 0x0002;
     const WM_SETTINGCHANGE: u32 = 0x001A;
     const WM_THEMECHANGED: u32 = 0x031A;
@@ -216,7 +241,12 @@ pub fn broadcast_theme_refresh() {
         let theme_param = encode_wide("WindowsThemeElement");
 
         // 1. Notify Windows Shell of association/icon change
-        SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, std::ptr::null(), std::ptr::null());
+        SHChangeNotify(
+            SHCNE_ASSOCCHANGED as i32,
+            SHCNF_IDLIST,
+            std::ptr::null(),
+            std::ptr::null(),
+        );
 
         // 2. Broadcast ImmersiveColorSet setting change
         SendMessageTimeoutW(
@@ -282,7 +312,11 @@ pub fn broadcast_theme_refresh() {
                     std::ptr::null(),
                 );
                 if !list_view.is_null() {
-                    windows_sys::Win32::Graphics::Gdi::InvalidateRect(list_view, std::ptr::null(), 1);
+                    windows_sys::Win32::Graphics::Gdi::InvalidateRect(
+                        list_view,
+                        std::ptr::null(),
+                        1,
+                    );
                 }
                 windows_sys::Win32::Graphics::Gdi::InvalidateRect(def_view, std::ptr::null(), 1);
             }
@@ -294,7 +328,10 @@ pub fn get_timestamp() -> String {
     unsafe {
         let mut st: SYSTEMTIME = std::mem::zeroed();
         GetLocalTime(&mut st);
-        format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond)
+        format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+            st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond
+        )
     }
 }
 
@@ -304,17 +341,26 @@ pub(crate) fn log_path() -> std::io::Result<PathBuf> {
 
 pub(crate) fn log(level: &str, message: std::fmt::Arguments<'_>) {
     use std::io::Write;
-    let line = format!("[{}] [{level}] [{}] {message}", get_timestamp(), std::process::id());
+    let line = format!(
+        "[{}] [{level}] [{}] {message}",
+        get_timestamp(),
+        std::process::id()
+    );
     let write = || -> std::io::Result<()> {
         let path = log_path()?;
         std::fs::create_dir_all(path.parent().unwrap())?;
         if path.metadata().is_ok_and(|m| m.len() >= 1024 * 1024) {
             std::fs::rename(&path, path.with_extension("old.log"))?;
         }
-        let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)?;
         writeln!(file, "{line}")
     };
-    if let Err(e) = write() { eprintln!("{line} (log unavailable: {e})"); }
+    if let Err(e) = write() {
+        eprintln!("{line} (log unavailable: {e})");
+    }
 }
 
 #[macro_export]
@@ -349,7 +395,11 @@ fn command_result(step: &str, result: std::io::Result<Output>) -> Result<(), Str
     }
     let stderr = String::from_utf8_lossy(&out.stderr);
     let stdout = String::from_utf8_lossy(&out.stdout);
-    let detail = if stderr.trim().is_empty() { stdout.trim() } else { stderr.trim() };
+    let detail = if stderr.trim().is_empty() {
+        stdout.trim()
+    } else {
+        stderr.trim()
+    };
     if detail.is_empty() {
         Err(format!("{step} ({})", out.status))
     } else {
@@ -359,7 +409,9 @@ fn command_result(step: &str, result: std::io::Result<Output>) -> Result<(), Str
 
 pub(crate) fn setup_autostart_task(worker_argument: &str) -> Result<(), String> {
     let exe_path = env::current_exe().map_err(|e| format!("Cannot locate executable: {e}"))?;
-    let exe_dir = exe_path.parent().ok_or("Executable has no parent directory")?;
+    let exe_dir = exe_path
+        .parent()
+        .ok_or("Executable has no parent directory")?;
     let lnk_path = exe_dir.join("AccentColorizer.lnk");
 
     // Task Scheduler starts the private worker. The ordinary shortcut opens the GUI.
@@ -441,7 +493,9 @@ fn task_already_missing(out: &Output) -> bool {
 
 pub fn remove_autostart_task() -> Result<(), String> {
     let exe_path = env::current_exe().map_err(|e| format!("Cannot locate executable: {e}"))?;
-    let exe_dir = exe_path.parent().ok_or("Executable has no parent directory")?;
+    let exe_dir = exe_path
+        .parent()
+        .ok_or("Executable has no parent directory")?;
     let shortcut = remove_shortcut(&exe_dir.join("AccentColorizer.lnk"));
 
     let result = Command::new("schtasks.exe")
@@ -474,8 +528,12 @@ mod autostart_tests {
                 .output()
         }
         assert!(command_result("setup", run("exit /b 0")).is_ok());
-        let message = command_result("setup", run("echo simulated failure & exit /b 7")).unwrap_err();
-        assert!(message.contains("setup") && message.contains("simulated failure"), "{message}");
+        let message =
+            command_result("setup", run("echo simulated failure & exit /b 7")).unwrap_err();
+        assert!(
+            message.contains("setup") && message.contains("simulated failure"),
+            "{message}"
+        );
         assert!(command_result("setup", run("exit /b 7")).is_err());
         assert!(command_result("setup", Err(std::io::ErrorKind::NotFound.into())).is_err());
     }
@@ -519,11 +577,18 @@ mod instance_tests {
         assert!(matches!(InstanceLock::acquire(&name),
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
         let output = Command::new(env::current_exe()?)
-            .args(["--exact", "system::instance_tests::manual_and_background_operations_exclude_each_other"])
+            .args([
+                "--exact",
+                "system::instance_tests::manual_and_background_operations_exclude_each_other",
+            ])
             .env(CHILD_NAME, &name)
             .creation_flags(0x08000000) // CREATE_NO_WINDOW
             .output()?;
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
         assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
         drop(current);
         assert!(OperationLock::with_name(&name).is_ok());

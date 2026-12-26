@@ -31,7 +31,6 @@ const VSCLASS_SPIN: &str = "Spin";
 const SPNP_UP: i32 = 1;
 const SPNP_DOWNHORZ: i32 = 4;
 
-
 const TP_BUTTON: i32 = 1;
 const TP_SPLITBUTTONDROPDOWN: i32 = 6;
 
@@ -39,7 +38,6 @@ const VSCLASS_MONTHCAL: &str = "MonthCal";
 const MC_GRIDCELLBACKGROUND: i32 = 1;
 
 pub(super) fn modify_controls(accent_h: f64, win_ver: WindowsVersion) {
-
     if let Some(t) = ThemeSession::new(VSCLASS_BUTTON) {
         t.modify_style_rounded(BP_PUSHBUTTON, 0, TMT_DIBDATA, accent_h, 8.0);
         for j in 1..=7 {
@@ -88,7 +86,6 @@ pub(super) fn modify_controls(accent_h: f64, win_ver: WindowsVersion) {
             t.modify_style(i, 0, TMT_DIBDATA, accent_h);
         }
     }
-
 
     // Toolbars
     let toolbars = [
@@ -164,7 +161,6 @@ pub(super) fn modify_controls(accent_h: f64, win_ver: WindowsVersion) {
         t.modify_style(7, 0, TMT_DIBDATA, accent_h);
         t.modify_style(8, 0, TMT_DIBDATA, accent_h);
     }
-
 
     if let Some(t) = ThemeSession::new("PAUSE") {
         for j in 1..=7 {
@@ -280,23 +276,23 @@ pub(super) fn modify_controls(accent_h: f64, win_ver: WindowsVersion) {
     }
 
     if let Some(t) = ThemeSession::new("Menu") {
-            t.modify_style_rounded(14, 0, TMT_DIBDATA, accent_h, 8.0);
-            t.modify_style_rounded(13, 0, TMT_DIBDATA, accent_h, 8.0);
-            t.modify_style_rounded(14, 1, TMT_DIBDATA, accent_h, 8.0);
-            t.modify_style_rounded(13, 1, TMT_DIBDATA, accent_h, 8.0);
-            t.modify_style_rounded(14, 2, TMT_DIBDATA, accent_h, 8.0);
-            t.modify_style_rounded(13, 2, TMT_DIBDATA, accent_h, 8.0);
-            t.modify_style_rounded(14, 3, TMT_DIBDATA, accent_h, 8.0);
-            t.modify_style_rounded(13, 3, TMT_DIBDATA, accent_h, 8.0);
-            t.modify_style(12, 0, TMT_DIBDATA, accent_h);
-            t.modify_style(8, 0, TMT_DIBDATA, accent_h);
-            t.modify_style(7, 0, TMT_DIBDATA, accent_h);
-            for j in 0..=7 {
-                for k in 0..=7 {
-                    t.modify_style(11, j, k, accent_h);
-                }
+        t.modify_style_rounded(14, 0, TMT_DIBDATA, accent_h, 8.0);
+        t.modify_style_rounded(13, 0, TMT_DIBDATA, accent_h, 8.0);
+        t.modify_style_rounded(14, 1, TMT_DIBDATA, accent_h, 8.0);
+        t.modify_style_rounded(13, 1, TMT_DIBDATA, accent_h, 8.0);
+        t.modify_style_rounded(14, 2, TMT_DIBDATA, accent_h, 8.0);
+        t.modify_style_rounded(13, 2, TMT_DIBDATA, accent_h, 8.0);
+        t.modify_style_rounded(14, 3, TMT_DIBDATA, accent_h, 8.0);
+        t.modify_style_rounded(13, 3, TMT_DIBDATA, accent_h, 8.0);
+        t.modify_style(12, 0, TMT_DIBDATA, accent_h);
+        t.modify_style(8, 0, TMT_DIBDATA, accent_h);
+        t.modify_style(7, 0, TMT_DIBDATA, accent_h);
+        for j in 0..=7 {
+            for k in 0..=7 {
+                t.modify_style(11, j, k, accent_h);
             }
         }
+    }
 
     // Legacy components
     if let Some(t) = ThemeSession::new("Communications::Rebar") {
@@ -339,7 +335,6 @@ pub(super) fn modify_controls(accent_h: f64, win_ver: WindowsVersion) {
             }
         }
     }
-
 }
 
 pub(super) fn modify_progress(accent_h: f64) {
@@ -358,4 +353,3 @@ pub(super) fn modify_progress(accent_h: f64) {
         t.modify_style(1, 1, TMT_DIBDATA, accent_h);
     }
 }
-

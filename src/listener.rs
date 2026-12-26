@@ -1,25 +1,31 @@
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, WAIT_OBJECT_0, WPARAM};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, HANDLE, HWND, LPARAM, LRESULT, WAIT_OBJECT_0, WPARAM,
+};
 use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::System::Registry::{
-    HKEY_CURRENT_USER, RegCloseKey, RegNotifyChangeKeyValue, RegOpenKeyExW, KEY_NOTIFY,
-    REG_NOTIFY_CHANGE_LAST_SET,
+    HKEY_CURRENT_USER, KEY_NOTIFY, REG_NOTIFY_CHANGE_LAST_SET, RegCloseKey,
+    RegNotifyChangeKeyValue, RegOpenKeyExW,
 };
-use windows_sys::Win32::System::Threading::{CreateEventW, WaitForMultipleObjects, WaitForSingleObject};
+use windows_sys::Win32::System::Threading::{
+    CreateEventW, WaitForMultipleObjects, WaitForSingleObject,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     ChangeWindowMessageFilter, ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW,
-    DispatchMessageW, GetMessageW, KillTimer, PostMessageW, PostQuitMessage, RegisterClassExW,
-    SetTimer, TranslateMessage, MSG, MSGFLT_ADD, MSGFLT_ALLOW, WM_DESTROY, WM_DPICHANGED,
+    DispatchMessageW, GetMessageW, KillTimer, MSG, MSGFLT_ADD, MSGFLT_ALLOW, PostMessageW,
+    PostQuitMessage, RegisterClassExW, SetTimer, TranslateMessage, WM_DESTROY, WM_DPICHANGED,
     WNDCLASSEXW,
 };
 
-use crate::color::{encode_wide, Rgb};
-use crate::theme::{Theme, PERSONALIZE};
-use crate::e11_svg::{apply_e11_colorization, find_e11_packages, revert_e11_colorization, DiscoveredPackage};
-use crate::system::{detect_windows_version, WindowsVersion};
+use crate::color::{Rgb, encode_wide};
+use crate::e11_svg::{
+    DiscoveredPackage, apply_e11_colorization, find_e11_packages, revert_e11_colorization,
+};
+use crate::system::{WindowsVersion, detect_windows_version};
+use crate::theme::{PERSONALIZE, Theme};
 use crate::win32_theme::{modify_styles, modify_sys_colors};
 use crate::{log_err, log_info};
 
@@ -80,13 +86,18 @@ struct Session {
 }
 
 static SESSION: Mutex<Session> = Mutex::new(Session {
-    config: None, theme: None, packages: Vec::new(), palette: None,
+    config: None,
+    theme: None,
+    packages: Vec::new(),
+    palette: None,
 });
 
 impl AppConfig {
     pub fn win32_enabled(&self) -> bool {
-        self.colorize_menus || self.colorize_progress_bar
-            || self.colorize_explorer_selection || self.colorize_desktop_selection
+        self.colorize_menus
+            || self.colorize_progress_bar
+            || self.colorize_explorer_selection
+            || self.colorize_desktop_selection
     }
 }
 
@@ -96,7 +107,9 @@ type FnWTSUnRegisterSessionNotification = unsafe extern "system" fn(HWND) -> i32
 pub fn cleanup_on_exit() {
     RUNNING.store(false, Ordering::SeqCst);
     let mut session = SESSION.lock().unwrap();
-    let Some(config) = session.config.take() else { return };
+    let Some(config) = session.config.take() else {
+        return;
+    };
     if config.win32_enabled() {
         crate::win32_theme::restore_sys_colors();
     }
@@ -105,15 +118,15 @@ pub fn cleanup_on_exit() {
 
 fn restore_session_svg(session: &mut Session) {
     session.palette = None;
-    session.packages.retain(|pkg| {
-        match revert_e11_colorization(std::slice::from_ref(pkg)) {
+    session.packages.retain(
+        |pkg| match revert_e11_colorization(std::slice::from_ref(pkg)) {
             Ok(_) => false,
             Err(e) => {
                 log_err!("[E11 SVG] Restore failed for {}: {e}", pkg.package_name);
                 true
             }
-        }
-    });
+        },
+    );
 }
 
 unsafe extern "system" fn ctrl_handler(_ctrl_type: u32) -> i32 {
@@ -186,7 +199,12 @@ pub fn run_listener(config: AppConfig, stop: HANDLE) -> std::io::Result<()> {
             return Err(std::io::Error::last_os_error());
         }
         sync_theme(hwnd, true, "startup", true);
-        if SESSION.lock().unwrap().theme.is_some_and(|theme| !theme.high_contrast) {
+        if SESSION
+            .lock()
+            .unwrap()
+            .theme
+            .is_some_and(|theme| !theme.high_contrast)
+        {
             IS_APPLYING.store(true, Ordering::SeqCst);
             crate::system::broadcast_theme_refresh();
             IS_APPLYING.store(false, Ordering::SeqCst);
@@ -202,25 +220,31 @@ pub fn run_listener(config: AppConfig, stop: HANDLE) -> std::io::Result<()> {
         // Register session notification (lock/unlock)
         let wts_mod = LoadLibraryW(encode_wide("wtsapi32.dll").as_ptr());
         if !wts_mod.is_null()
-            && let Some(proc) = GetProcAddress(wts_mod, c"WTSRegisterSessionNotification".as_ptr().cast()) {
-                let register: FnWTSRegisterSessionNotification = std::mem::transmute(proc);
-                register(hwnd, NOTIFY_FOR_THIS_SESSION);
-            }
+            && let Some(proc) =
+                GetProcAddress(wts_mod, c"WTSRegisterSessionNotification".as_ptr().cast())
+        {
+            let register: FnWTSRegisterSessionNotification = std::mem::transmute(proc);
+            register(hwnd, NOTIFY_FOR_THIS_SESSION);
+        }
 
         log_info!("[Listener] Message loop active. Listening for Windows theme & color events...");
 
         let mut msg: MSG = std::mem::zeroed();
-        while RUNNING.load(Ordering::SeqCst) && GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+        while RUNNING.load(Ordering::SeqCst)
+            && GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0
+        {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
 
         // Cleanup WTS registration
         if !wts_mod.is_null()
-            && let Some(proc) = GetProcAddress(wts_mod, c"WTSUnRegisterSessionNotification".as_ptr().cast()) {
-                let unregister: FnWTSUnRegisterSessionNotification = std::mem::transmute(proc);
-                unregister(hwnd);
-            }
+            && let Some(proc) =
+                GetProcAddress(wts_mod, c"WTSUnRegisterSessionNotification".as_ptr().cast())
+        {
+            let unregister: FnWTSUnRegisterSessionNotification = std::mem::transmute(proc);
+            unregister(hwnd);
+        }
 
         cleanup_on_exit();
         if !SESSION.lock().unwrap().packages.is_empty() {
@@ -252,7 +276,8 @@ fn watch_registry_changes(hwnd_raw: usize) {
                 0,
                 KEY_NOTIFY,
                 &mut hkey,
-            ) == 0 {
+            ) == 0
+            {
                 let event = CreateEventW(std::ptr::null(), 0, 0, std::ptr::null());
                 if !event.is_null() {
                     opened_keys.push(hkey);
@@ -268,22 +293,11 @@ fn watch_registry_changes(hwnd_raw: usize) {
         }
 
         for i in 0..events.len() {
-            RegNotifyChangeKeyValue(
-                opened_keys[i],
-                1,
-                REG_NOTIFY_CHANGE_LAST_SET,
-                events[i],
-                1,
-            );
+            RegNotifyChangeKeyValue(opened_keys[i], 1, REG_NOTIFY_CHANGE_LAST_SET, events[i], 1);
         }
 
         while RUNNING.load(Ordering::SeqCst) {
-            let res = WaitForMultipleObjects(
-                events.len() as u32,
-                events.as_ptr(),
-                0,
-                1000,
-            );
+            let res = WaitForMultipleObjects(events.len() as u32, events.as_ptr(), 0, 1000);
 
             if res < WAIT_OBJECT_0 + events.len() as u32 {
                 let idx = (res - WAIT_OBJECT_0) as usize;
@@ -364,12 +378,7 @@ fn apply_e11_if_needed(session: &mut Session, theme: Theme, verify: bool) {
     }
 }
 
-unsafe extern "system" fn wndproc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> LRESULT {
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_REGISTRY_CHANGE
         | WM_DWMCOLORIZATIONCOLORCHANGED
@@ -379,7 +388,9 @@ unsafe extern "system" fn wndproc(
         | WM_SYSCOLORCHANGE => {
             // Coalesce native theme reloads, including reloads with the same accent.
             // Ignore our own SetSysColors notification.
-            if !RUNNING.load(Ordering::SeqCst) || (msg == WM_SYSCOLORCHANGE && IS_APPLYING.load(Ordering::SeqCst)) {
+            if !RUNNING.load(Ordering::SeqCst)
+                || (msg == WM_SYSCOLORCHANGE && IS_APPLYING.load(Ordering::SeqCst))
+            {
                 return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
             }
             if matches!(msg, WM_THEMECHANGED | WM_DPICHANGED | WM_SYSCOLORCHANGE) {
@@ -393,7 +404,9 @@ unsafe extern "system" fn wndproc(
         WM_WTSSESSION_CHANGE => {
             if wparam == WTS_SESSION_UNLOCK {
                 PENDING_REFRESH.store(true, Ordering::SeqCst);
-                unsafe { SetTimer(hwnd, TIMER_TRAILING_CHECK, 200, None); }
+                unsafe {
+                    SetTimer(hwnd, TIMER_TRAILING_CHECK, 200, None);
+                }
             }
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
@@ -402,19 +415,25 @@ unsafe extern "system" fn wndproc(
                 let signal = STOP_SIGNAL.load(Ordering::SeqCst) as HANDLE;
                 if !signal.is_null() && unsafe { WaitForSingleObject(signal, 0) } == WAIT_OBJECT_0 {
                     RUNNING.store(false, Ordering::SeqCst);
-                    unsafe { PostQuitMessage(0); }
+                    unsafe {
+                        PostQuitMessage(0);
+                    }
                 }
                 return 0;
             }
             if wparam == TIMER_RETRY && !IS_APPLYING.load(Ordering::SeqCst) {
-                unsafe { KillTimer(hwnd, TIMER_RETRY); }
+                unsafe {
+                    KillTimer(hwnd, TIMER_RETRY);
+                }
                 sync_theme(hwnd, false, "retry", true);
             }
             if wparam == TIMER_VERIFY && !IS_APPLYING.load(Ordering::SeqCst) {
                 sync_theme(hwnd, false, "verification", true);
             }
             if wparam == TIMER_TRAILING_CHECK && !IS_APPLYING.load(Ordering::SeqCst) {
-                unsafe { KillTimer(hwnd, TIMER_TRAILING_CHECK); }
+                unsafe {
+                    KillTimer(hwnd, TIMER_TRAILING_CHECK);
+                }
                 let force = PENDING_REFRESH.swap(false, Ordering::SeqCst);
                 sync_theme(hwnd, force, "Windows", force);
             }
@@ -424,7 +443,9 @@ unsafe extern "system" fn wndproc(
         WM_ENDSESSION => {
             if wparam != 0 {
                 RUNNING.store(false, Ordering::SeqCst);
-                unsafe { PostQuitMessage(0); }
+                unsafe {
+                    PostQuitMessage(0);
+                }
             }
             0
         }
@@ -462,7 +483,8 @@ fn sync_theme(hwnd: HWND, force: bool, source: &str, verify: bool) {
         if theme.high_contrast {
             // Windows owns the high-contrast palette; don't write saved normal colors into it.
             crate::win32_theme::suspend_for_high_contrast();
-        } else if previous.is_some_and(|old| old.apps_dark != theme.apps_dark || old.high_contrast) {
+        } else if previous.is_some_and(|old| old.apps_dark != theme.apps_dark || old.high_contrast)
+        {
             crate::win32_theme::invalidate_bitmap_cache();
         }
         apply_all_in_memory(&config, win_ver, theme);
@@ -472,9 +494,13 @@ fn sync_theme(hwnd: HWND, force: bool, source: &str, verify: bool) {
     } else if config.colorize_e11_svg && win_ver >= WindowsVersion::Win11 {
         apply_e11_if_needed(&mut session, theme, verify);
         if session.palette.is_none() && source != "retry" {
-            unsafe { SetTimer(hwnd, TIMER_RETRY, 5_000, None); }
+            unsafe {
+                SetTimer(hwnd, TIMER_RETRY, 5_000, None);
+            }
         } else {
-            unsafe { KillTimer(hwnd, TIMER_RETRY); }
+            unsafe {
+                KillTimer(hwnd, TIMER_RETRY);
+            }
         }
     }
     IS_APPLYING.store(false, Ordering::SeqCst);
@@ -489,16 +515,28 @@ mod tests {
     use super::*;
 
     const LIGHT: Theme = Theme {
-        apps_dark: false, system_dark: false, high_contrast: false,
-        light: Rgb::new(0, 120, 212), dark: Rgb::new(76, 194, 255),
+        apps_dark: false,
+        system_dark: false,
+        high_contrast: false,
+        light: Rgb::new(0, 120, 212),
+        dark: Rgb::new(76, 194, 255),
     };
 
     #[test]
     fn switches_without_accent_change() {
         for next in [
-            Theme { apps_dark: true, ..LIGHT },
-            Theme { system_dark: true, ..LIGHT },
-            Theme { high_contrast: true, ..LIGHT },
+            Theme {
+                apps_dark: true,
+                ..LIGHT
+            },
+            Theme {
+                system_dark: true,
+                ..LIGHT
+            },
+            Theme {
+                high_contrast: true,
+                ..LIGHT
+            },
         ] {
             assert!(needs_refresh(Some(LIGHT), next, false));
             assert!(needs_refresh(Some(next), LIGHT, false));
@@ -515,7 +553,10 @@ mod tests {
 
     #[test]
     fn dark_accent_alone_changes_svg_palette() {
-        let next = Theme { dark: Rgb::new(42, 42, 42), ..LIGHT };
+        let next = Theme {
+            dark: Rgb::new(42, 42, 42),
+            ..LIGHT
+        };
         assert_ne!(LIGHT.palette(), next.palette());
         assert!(needs_refresh(Some(LIGHT), next, false));
     }

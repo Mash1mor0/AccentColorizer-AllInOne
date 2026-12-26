@@ -1,13 +1,11 @@
-use super::*;
 use super::bitmap::round_corners;
+use super::*;
 
 fn set_class_dividers(cls: &str, divider_val: u8) {
     if let Some(t) = ThemeSession::new(cls) {
         for s in 0..=16 {
             let mut hbm: HBITMAP = std::ptr::null_mut();
-            let hr = unsafe {
-                GetThemeBitmap(t.theme, 1, s, TMT_DIBDATA, GBF_DIRECT, &mut hbm)
-            };
+            let hr = unsafe { GetThemeBitmap(t.theme, 1, s, TMT_DIBDATA, GBF_DIRECT, &mut hbm) };
             if hr == 0 && !hbm.is_null() {
                 capture_and_save_pristine(cls, 1, s, TMT_DIBDATA, hbm);
                 unsafe {
@@ -159,7 +157,12 @@ fn recolor_explorer_classes(accent_h: f64) {
 
 pub(super) fn modify_explorer(accent_h: f64, apps_dark: bool) {
     if !apps_dark {
-        let base_accent = crate::color::Hsv { h: accent_h, s: 1.0, v: 0.83 }.to_rgb();
+        let base_accent = crate::color::Hsv {
+            h: accent_h,
+            s: 1.0,
+            v: 0.83,
+        }
+        .to_rgb();
         recolor_light_explorer_classes(base_accent);
         return;
     }
@@ -204,9 +207,7 @@ pub(super) fn recolor_desktop_listview(accent_h: f64) {
 
         for j in 0..=9 {
             let mut hbm: HBITMAP = std::ptr::null_mut();
-            let hr = unsafe {
-                GetThemeBitmap(t.theme, 1, j, TMT_DIBDATA, GBF_DIRECT, &mut hbm)
-            };
+            let hr = unsafe { GetThemeBitmap(t.theme, 1, j, TMT_DIBDATA, GBF_DIRECT, &mut hbm) };
             if hr == 0 && !hbm.is_null() {
                 capture_and_save_pristine("Desktop::ListView", 1, j, TMT_DIBDATA, hbm);
                 unsafe {
@@ -241,7 +242,11 @@ pub(super) fn recolor_desktop_listview(accent_h: f64) {
                                 for x in 0..w {
                                     let is_border = y == 0 || y == h - 1 || x == 0 || x == w - 1;
                                     let idx = (y * w + x) * 4;
-                                    let a = if is_border && has_border { 255u8 } else { fill_a };
+                                    let a = if is_border && has_border {
+                                        255u8
+                                    } else {
+                                        fill_a
+                                    };
                                     bits[idx] = ((base_accent.b as u32 * a as u32) / 255) as u8;
                                     bits[idx + 1] = ((base_accent.g as u32 * a as u32) / 255) as u8;
                                     bits[idx + 2] = ((base_accent.r as u32 * a as u32) / 255) as u8;
@@ -258,4 +263,3 @@ pub(super) fn recolor_desktop_listview(accent_h: f64) {
         }
     }
 }
-

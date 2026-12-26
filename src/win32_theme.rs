@@ -2,13 +2,14 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use windows_sys::Win32::Graphics::Gdi::{
-    GetBitmapBits, GetObjectW, GetSysColor, SetBitmapBits, SetSysColors, BITMAP, COLOR_ACTIVECAPTION,
-    COLOR_GRADIENTACTIVECAPTION, COLOR_HIGHLIGHT, COLOR_HOTLIGHT, COLOR_MENUHILIGHT, HBITMAP,
+    BITMAP, COLOR_ACTIVECAPTION, COLOR_GRADIENTACTIVECAPTION, COLOR_HIGHLIGHT, COLOR_HOTLIGHT,
+    COLOR_MENUHILIGHT, GetBitmapBits, GetObjectW, GetSysColor, HBITMAP, SetBitmapBits,
+    SetSysColors,
 };
-use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, GetModuleHandleW};
-use windows_sys::Win32::UI::Controls::{CloseThemeData, GetThemeBitmap, OpenThemeData, HTHEME};
+use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows_sys::Win32::UI::Controls::{CloseThemeData, GetThemeBitmap, HTHEME, OpenThemeData};
 
-use crate::color::{encode_wide, Rgb};
+use crate::color::{Rgb, encode_wide};
 use crate::system::WindowsVersion;
 
 const GBF_DIRECT: u32 = 1;
@@ -42,18 +43,28 @@ pub fn modify_sys_colors(accent_h: f64) {
     *saved = Some((original, new_colors));
     drop(saved);
     if current_colors != new_colors {
-        unsafe { SetSysColors(
-            SYS_ELEMENTS.len() as i32,
-            SYS_ELEMENTS.as_ptr() as *const i32,
-            new_colors.as_ptr(),
-        ); }
+        unsafe {
+            SetSysColors(
+                SYS_ELEMENTS.len() as i32,
+                SYS_ELEMENTS.as_ptr() as *const i32,
+                new_colors.as_ptr(),
+            );
+        }
     }
 }
 
 // Keep changes made by Windows while the daemon was running.
 fn original_colors(saved: Option<(Colors, Colors)>, current: Colors) -> Colors {
-    let Some((original, applied)) = saved else { return current };
-    std::array::from_fn(|i| if current[i] == applied[i] { original[i] } else { current[i] })
+    let Some((original, applied)) = saved else {
+        return current;
+    };
+    std::array::from_fn(|i| {
+        if current[i] == applied[i] {
+            original[i]
+        } else {
+            current[i]
+        }
+    })
 }
 
 // A separate "revert" process cannot access the daemon's in-memory snapshot.
@@ -62,26 +73,48 @@ pub fn revert_user_colors() {
     if crate::theme::high_contrast() {
         return;
     }
-    let names = ["ActiveTitle", "GradientActiveTitle", "Hilight", "HotTrackingColor", "MenuHilight"];
+    let names = [
+        "ActiveTitle",
+        "GradientActiveTitle",
+        "Hilight",
+        "HotTrackingColor",
+        "MenuHilight",
+    ];
     let mut colors = SYS_ELEMENTS.map(|el| unsafe { GetSysColor(el as i32) });
     for (color, name) in colors.iter_mut().zip(names) {
         let mut data = [0u16; 32];
         let mut size = size_of_val(&data) as u32;
         let status = unsafe {
-            RegGetValueW(HKEY_CURRENT_USER, encode_wide(r"Control Panel\Colors").as_ptr(),
-                encode_wide(name).as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(),
-                data.as_mut_ptr().cast(), &mut size)
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                encode_wide(r"Control Panel\Colors").as_ptr(),
+                encode_wide(name).as_ptr(),
+                RRF_RT_REG_SZ,
+                std::ptr::null_mut(),
+                data.as_mut_ptr().cast(),
+                &mut size,
+            )
         };
         if status == 0 {
             let value = String::from_utf16_lossy(&data);
-            let mut values = value.trim_end_matches('\0').split_whitespace().map(str::parse::<u8>);
+            let mut values = value
+                .trim_end_matches('\0')
+                .split_whitespace()
+                .map(str::parse::<u8>);
             if let (Some(Ok(r)), Some(Ok(g)), Some(Ok(b)), None) =
-                (values.next(), values.next(), values.next(), values.next()) {
+                (values.next(), values.next(), values.next(), values.next())
+            {
                 *color = Rgb::new(r, g, b).to_colorref();
             }
         }
     }
-    unsafe { SetSysColors(SYS_ELEMENTS.len() as i32, SYS_ELEMENTS.as_ptr().cast(), colors.as_ptr()); }
+    unsafe {
+        SetSysColors(
+            SYS_ELEMENTS.len() as i32,
+            SYS_ELEMENTS.as_ptr().cast(),
+            colors.as_ptr(),
+        );
+    }
 }
 
 pub fn suspend_for_high_contrast() {
@@ -100,7 +133,11 @@ pub fn restore_sys_colors() {
         let current = SYS_ELEMENTS.map(|el| unsafe { GetSysColor(el as i32) });
         let original = original_colors(saved, current);
         unsafe {
-            SetSysColors(SYS_ELEMENTS.len() as i32, SYS_ELEMENTS.as_ptr().cast(), original.as_ptr());
+            SetSysColors(
+                SYS_ELEMENTS.len() as i32,
+                SYS_ELEMENTS.as_ptr().cast(),
+                original.as_ptr(),
+            );
         }
     }
     restore_cached_bitmaps();
@@ -110,10 +147,11 @@ fn set_preferred_app_mode(mode: i32) {
     unsafe {
         let uxtheme = GetModuleHandleW(encode_wide("uxtheme.dll").as_ptr());
         if !uxtheme.is_null()
-            && let Some(proc) = GetProcAddress(uxtheme, 135 as *const u8) {
-                let func: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(proc);
-                func(mode);
-            }
+            && let Some(proc) = GetProcAddress(uxtheme, 135 as *const u8)
+        {
+            let func: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(proc);
+            func(mode);
+        }
     }
 }
 
@@ -121,10 +159,11 @@ fn flush_menu_themes() {
     unsafe {
         let uxtheme = GetModuleHandleW(encode_wide("uxtheme.dll").as_ptr());
         if !uxtheme.is_null()
-            && let Some(proc) = GetProcAddress(uxtheme, 136 as *const u8) {
-                let func: unsafe extern "system" fn() -> i32 = std::mem::transmute(proc);
-                func();
-            }
+            && let Some(proc) = GetProcAddress(uxtheme, 136 as *const u8)
+        {
+            let func: unsafe extern "system" fn() -> i32 = std::mem::transmute(proc);
+            func();
+        }
     }
 }
 
@@ -152,7 +191,10 @@ fn capture_and_save_pristine(
     let key = (class_name.to_string(), part_id, state_id, prop_id);
     let mut guard = PRISTINE_THEME_BITMAPS.lock().unwrap();
     let map = guard.get_or_insert_with(HashMap::new);
-    if map.get(&key).is_some_and(|(handle, _)| *handle == hbm as usize) {
+    if map
+        .get(&key)
+        .is_some_and(|(handle, _)| *handle == hbm as usize)
+    {
         return;
     }
 
@@ -220,16 +262,8 @@ impl ThemeSession {
         radius: f32,
     ) -> bool {
         let mut hbm: HBITMAP = std::ptr::null_mut();
-        let hr = unsafe {
-            GetThemeBitmap(
-                self.theme,
-                part_id,
-                state_id,
-                prop_id,
-                GBF_DIRECT,
-                &mut hbm,
-            )
-        };
+        let hr =
+            unsafe { GetThemeBitmap(self.theme, part_id, state_id, prop_id, GBF_DIRECT, &mut hbm) };
         if hr != 0 || hbm.is_null() {
             return false;
         }
@@ -246,16 +280,8 @@ impl ThemeSession {
         radius: f32,
     ) -> bool {
         let mut hbm: HBITMAP = std::ptr::null_mut();
-        let hr = unsafe {
-            GetThemeBitmap(
-                self.theme,
-                part_id,
-                state_id,
-                prop_id,
-                GBF_DIRECT,
-                &mut hbm,
-            )
-        };
+        let hr =
+            unsafe { GetThemeBitmap(self.theme, part_id, state_id, prop_id, GBF_DIRECT, &mut hbm) };
         if hr != 0 || hbm.is_null() {
             return false;
         }
@@ -301,9 +327,13 @@ pub fn modify_styles(
 }
 
 fn restore_cached_bitmaps() {
-    let Some(cache) = PRISTINE_THEME_BITMAPS.lock().unwrap().take() else { return };
+    let Some(cache) = PRISTINE_THEME_BITMAPS.lock().unwrap().take() else {
+        return;
+    };
     for ((class, part, state, prop), (handle, bits)) in cache {
-        let Some(session) = ThemeSession::new(&class) else { continue };
+        let Some(session) = ThemeSession::new(&class) else {
+            continue;
+        };
         let mut bitmap = std::ptr::null_mut();
         unsafe {
             if GetThemeBitmap(session.theme, part, state, prop, GBF_DIRECT, &mut bitmap) == 0
@@ -333,13 +363,16 @@ mod tests {
         if let Some(t) = ThemeSession::new("Desktop::ListView") {
             for j in [2, 3, 5, 6] {
                 let mut hbm: HBITMAP = std::ptr::null_mut();
-                let hr = unsafe {
-                    GetThemeBitmap(t.theme, 1, j, TMT_DIBDATA, GBF_DIRECT, &mut hbm)
-                };
+                let hr =
+                    unsafe { GetThemeBitmap(t.theme, 1, j, TMT_DIBDATA, GBF_DIRECT, &mut hbm) };
                 if hr == 0 && !hbm.is_null() {
                     unsafe {
                         let mut bm: BITMAP = std::mem::zeroed();
-                        GetObjectW(hbm as *mut _, std::mem::size_of::<BITMAP>() as i32, &mut bm as *mut _ as *mut _);
+                        GetObjectW(
+                            hbm as *mut _,
+                            std::mem::size_of::<BITMAP>() as i32,
+                            &mut bm as *mut _ as *mut _,
+                        );
                         let w = bm.bmWidth as usize;
                         let h = bm.bmHeight as usize;
                         let mut bits = vec![0u8; w * h * 4];
@@ -347,8 +380,12 @@ mod tests {
 
                         let border_idx = 3 * 4;
                         let fill_idx = ((3 * w + 3) * 4) as usize;
-                        println!("Desktop::ListView state {}: border alpha={}, fill alpha={}",
-                            j, bits[border_idx + 3], bits[fill_idx + 3]);
+                        println!(
+                            "Desktop::ListView state {}: border alpha={}, fill alpha={}",
+                            j,
+                            bits[border_idx + 3],
+                            bits[fill_idx + 3]
+                        );
                         match j {
                             2 => {
                                 assert_eq!(bits[border_idx + 3], 255);
@@ -377,6 +414,6 @@ mod tests {
 mod controls;
 use controls::{modify_controls, modify_progress};
 mod explorer;
-use explorer::{modify_explorer, restore_header_dividers, recolor_desktop_listview};
+use explorer::{modify_explorer, recolor_desktop_listview, restore_header_dividers};
 mod bitmap;
-use bitmap::{iterate_light_pargb_bitmap, iterate_bitmap};
+use bitmap::{iterate_bitmap, iterate_light_pargb_bitmap};

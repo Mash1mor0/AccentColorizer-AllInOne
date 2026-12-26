@@ -53,7 +53,12 @@ pub fn high_contrast() -> bool {
     let mut state: HIGHCONTRASTW = unsafe { std::mem::zeroed() };
     state.cbSize = size_of::<HIGHCONTRASTW>() as u32;
     let ok = unsafe {
-        SystemParametersInfoW(SPI_GETHIGHCONTRAST, state.cbSize, (&raw mut state).cast(), 0)
+        SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            state.cbSize,
+            (&raw mut state).cast(),
+            0,
+        )
     };
     ok != 0 && state.dwFlags & HCF_HIGHCONTRASTON != 0
 }

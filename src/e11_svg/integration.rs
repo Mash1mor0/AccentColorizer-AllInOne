@@ -10,8 +10,15 @@ fn repair_and_refresh() -> io::Result<()> {
 #[test]
 #[ignore = "reads installed Windows SVG originals and benchmarks a private copy"]
 fn installed_resources() -> io::Result<()> {
-    let source = find_e11_packages().into_iter().next().expect("Windows Explorer SVG package");
-    let path = if source.genuine_orig_dir.is_dir() { source.genuine_orig_dir } else { source.contrast_standard_dir };
+    let source = find_e11_packages()
+        .into_iter()
+        .next()
+        .expect("Windows Explorer SVG package");
+    let path = if source.genuine_orig_dir.is_dir() {
+        source.genuine_orig_dir
+    } else {
+        source.contrast_standard_dir
+    };
     assert!(!is_reparse_point(&path));
     exercise(Some(&path))
 }
@@ -58,7 +65,10 @@ fn exercise(source: Option<&Path>) -> io::Result<()> {
     assert_eq!(apply("#112233").unwrap(), 0);
     println!("unchanged verification {:?}", start.elapsed());
     let icon = active.join(test);
-    let lock = fs::OpenOptions::new().read(true).share_mode(0).open(&icon)?;
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&icon)?;
     assert!(apply("#334455").is_err());
     drop(lock);
     assert_eq!(fs::read_to_string(&icon)?, "#112233");
@@ -75,7 +85,10 @@ fn exercise(source: Option<&Path>) -> io::Result<()> {
     assert_eq!(apply("#334455").unwrap(), 0);
     assert!(!previous.exists());
     assert!(restore_svg_directory(&pkg).unwrap());
-    assert_eq!(fs::read_to_string(pkg.contrast_standard_dir.join(test))?, "updated #0078D4");
+    assert_eq!(
+        fs::read_to_string(pkg.contrast_standard_dir.join(test))?,
+        "updated #0078D4"
+    );
     remove_generated_set(active.parent().unwrap(), &active)?;
     fs::remove_dir_all(root)
 }
