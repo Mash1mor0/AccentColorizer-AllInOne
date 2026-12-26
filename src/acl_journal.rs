@@ -9,136 +9,15 @@ use std::os::windows::{
 };
 use std::path::Path;
 
-use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_INSUFFICIENT_BUFFER};
-use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
+use crate::recovery_key::Key;
+use crate::security::{self, OwnerDaclSnapshot, Sddl};
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
     GetFileInformationByHandle,
 };
-use windows_sys::Win32::System::Registry::{
-    HKEY, HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE, KEY_SET_VALUE, KEY_WOW64_64KEY, REG_BINARY,
-    RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegFlushKey, RegGetKeySecurity, RegOpenKeyExW,
-    RegQueryValueExW, RegSetValueExW,
-};
-
-use crate::color::encode_wide;
-use crate::security::{
-    self, OwnerDaclSnapshot, SNAPSHOT_SECURITY, Sddl, descriptor_sddl, win_result,
-};
 
 const KEY_PATH: &str = r"SOFTWARE\AccentColorizer-AllInOne-AclRecovery-v1";
-const KEY_ACL: &str = "O:BAD:P(A;;KA;;;SY)(A;;KA;;;BA)";
 const MAX_RECORD: u32 = 1024 * 1024;
-const READ_CONTROL: u32 = 0x0002_0000;
-
-struct Key(HKEY);
-
-impl Drop for Key {
-    fn drop(&mut self) {
-        unsafe {
-            RegCloseKey(self.0);
-        }
-    }
-}
-
-impl Key {
-    fn open(create: bool) -> io::Result<Option<Self>> {
-        let expected = Sddl::parse(KEY_ACL)?;
-        let path = encode_wide(KEY_PATH);
-        let mut handle = std::ptr::null_mut();
-        let rights = KEY_QUERY_VALUE | KEY_SET_VALUE | KEY_WOW64_64KEY | READ_CONTROL;
-        let status = unsafe {
-            if create {
-                let attributes = SECURITY_ATTRIBUTES {
-                    nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-                    lpSecurityDescriptor: expected.as_ptr(),
-                    bInheritHandle: 0,
-                };
-                RegCreateKeyExW(
-                    HKEY_LOCAL_MACHINE,
-                    path.as_ptr(),
-                    0,
-                    std::ptr::null(),
-                    0,
-                    rights,
-                    &attributes,
-                    &mut handle,
-                    std::ptr::null_mut(),
-                )
-            } else {
-                RegOpenKeyExW(HKEY_LOCAL_MACHINE, path.as_ptr(), 0, rights, &mut handle)
-            }
-        };
-        if !create && status == ERROR_FILE_NOT_FOUND {
-            return Ok(None);
-        }
-        win_result(status)?;
-        let key = Self(handle);
-        let mut size = 0;
-        let status =
-            unsafe { RegGetKeySecurity(key.0, SNAPSHOT_SECURITY, std::ptr::null_mut(), &mut size) };
-        if status != ERROR_INSUFFICIENT_BUFFER {
-            return Err(io::Error::other("Cannot inspect journal permissions"));
-        }
-        if size == 0 || size > MAX_RECORD {
-            return Err(io::Error::other(
-                "Invalid journal security descriptor length",
-            ));
-        }
-        let mut words = vec![0u32; (size as usize).div_ceil(size_of::<u32>())];
-        win_result(unsafe {
-            RegGetKeySecurity(
-                key.0,
-                SNAPSHOT_SECURITY,
-                words.as_mut_ptr().cast(),
-                &mut size,
-            )
-        })?;
-        if descriptor_sddl(words.as_mut_ptr().cast())? != descriptor_sddl(expected.as_ptr())? {
-            return Err(io::Error::other(
-                "ACL journal does not have the expected Administrators/SYSTEM protection",
-            ));
-        }
-        Ok(Some(key))
-    }
-
-    fn read(&self, name: &[u16]) -> io::Result<Option<Vec<u8>>> {
-        let (mut size, mut ty) = (0, 0);
-        let status = unsafe {
-            RegQueryValueExW(
-                self.0,
-                name.as_ptr(),
-                std::ptr::null(),
-                &mut ty,
-                std::ptr::null_mut(),
-                &mut size,
-            )
-        };
-        if status == ERROR_FILE_NOT_FOUND {
-            return Ok(None);
-        }
-        win_result(status)?;
-        if ty != REG_BINARY || size == 0 || size > MAX_RECORD {
-            return Err(io::Error::other("Invalid ACL journal entry"));
-        }
-        let mut data = vec![0; size as usize];
-        win_result(unsafe {
-            RegQueryValueExW(
-                self.0,
-                name.as_ptr(),
-                std::ptr::null(),
-                &mut ty,
-                data.as_mut_ptr(),
-                &mut size,
-            )
-        })?;
-        if ty != REG_BINARY {
-            return Err(io::Error::other("Invalid ACL journal entry type"));
-        }
-        data.truncate(size as usize);
-        Ok(Some(data))
-    }
-}
 
 fn value_name(path: &Path) -> Vec<u16> {
     path.as_os_str().encode_wide().chain([0]).collect()
@@ -230,10 +109,10 @@ impl Entry {
 
     pub(crate) fn save(parent: &Path, original: &Path) -> io::Result<()> {
         let entry = Self::capture(parent, original)?;
-        let key =
-            Key::open(true)?.ok_or_else(|| io::Error::other("ACL journal key unavailable"))?;
+        let key = Key::open(KEY_PATH, true, false)?
+            .ok_or_else(|| io::Error::other("ACL journal key unavailable"))?;
         let name = value_name(parent);
-        if key.read(&name)?.is_some() {
+        if key.read(&name, MAX_RECORD)?.is_some() {
             return Err(io::Error::other(
                 "ACL recovery already pending; run revert first",
             ));
@@ -242,24 +121,15 @@ impl Entry {
         if data.len() > MAX_RECORD as usize {
             return Err(io::Error::other("ACL journal entry is too large"));
         }
-        win_result(unsafe {
-            RegSetValueExW(
-                key.0,
-                name.as_ptr(),
-                0,
-                REG_BINARY,
-                data.as_ptr(),
-                data.len() as u32,
-            )
-        })?;
-        win_result(unsafe { RegFlushKey(key.0) })
+        key.write(&name, data.as_bytes())?;
+        key.flush()
     }
 
     pub(crate) fn load(parent: &Path) -> io::Result<Option<Self>> {
-        let Some(key) = Key::open(false)? else {
+        let Some(key) = Key::open(KEY_PATH, false, false)? else {
             return Ok(None);
         };
-        key.read(&value_name(parent))?
+        key.read(&value_name(parent), MAX_RECORD)?
             .as_deref()
             .map(Self::decode)
             .transpose()
@@ -281,10 +151,10 @@ impl Entry {
         self.verify(parent, original)?;
         security::restore_sddl(original, &self.original_acl)?;
         security::restore_sddl(parent, &self.parent_acl)?;
-        let key =
-            Key::open(false)?.ok_or_else(|| io::Error::other("ACL journal key disappeared"))?;
-        win_result(unsafe { RegDeleteValueW(key.0, value_name(parent).as_ptr()) })?;
-        win_result(unsafe { RegFlushKey(key.0) })
+        let key = Key::open(KEY_PATH, false, false)?
+            .ok_or_else(|| io::Error::other("ACL journal key disappeared"))?;
+        key.delete(&value_name(parent))?;
+        key.flush()
     }
 }
 

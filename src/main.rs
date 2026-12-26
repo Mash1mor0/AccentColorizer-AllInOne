@@ -5,6 +5,7 @@ mod color;
 mod e11_svg;
 mod listener;
 mod operation;
+mod recovery_key;
 mod security;
 mod settings;
 mod system;
