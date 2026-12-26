@@ -119,6 +119,33 @@ fn local_storage(pkg: &DiscoveredPackage) -> PathBuf {
     get_exe_dir().join("contrast-standard").join(&pkg.package_name)
 }
 
+pub(crate) fn diagnose(pkg: &DiscoveredPackage, light: Rgb, dark: Rgb) -> Result<String, String> {
+    let live = &pkg.contrast_standard_dir;
+    if !is_reparse_point(live) {
+        return if pkg.genuine_orig_dir.exists() || read_target_record(pkg)?.is_some() {
+            Err("Конфликт папок или незавершённое восстановление".into())
+        } else { Ok("Штатная папка Windows".into()) };
+    }
+    if !pkg.genuine_orig_dir.is_dir() || is_reparse_point(&pkg.genuine_orig_dir) {
+        return Err("Исходный каталог недоступен".into());
+    }
+    let target = fs::read_link(live).map_err(|e| e.to_string())?;
+    if read_target_record(pkg)?.is_none() {
+        return Ok(format!("Ссылка без записи о цели. Проверьте прежнюю установку: {}", target.display()));
+    }
+    let active = restore_target(pkg)?;
+    if !active.is_dir() || is_reparse_point(&active) {
+        return Err("Папка ресурсов недоступна".into());
+    }
+    if normal_dos_path(&active) != normal_dos_path(&local_storage(pkg)) {
+        return Ok(format!("Другая установка: {}", active.display()));
+    }
+    let light = light.to_hex();
+    let templates = load_templates(pkg, &light, &dark.to_hex(), &blend_colors(SPOTLIGHT_DARK_BASE, &light, 82))?;
+    let matches = matches_templates(&active, &templates).map_err(|e| e.to_string())?;
+    Ok(format!("{} SVG · {}", templates.len(), if matches { "соответствуют выбранной палитре" } else { "есть отличия от выбранной палитры" }))
+}
+
 pub fn apply_e11_colorization(
     packages: &[DiscoveredPackage],
     light_rgb: Rgb,

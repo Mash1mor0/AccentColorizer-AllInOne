@@ -55,6 +55,31 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             ui.set_status(format!("Не удалось открыть журнал: {e}").into());
         }
     });
+    let weak = ui.as_weak();
+    ui.on_diagnose(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let settings = match from_window(&ui) {
+            Ok(s) => s,
+            Err(e) => { ui.set_status(e.into()); return; }
+        };
+        ui.set_busy(true);
+        let weak = ui.as_weak();
+        std::thread::spawn(move || {
+            let theme = crate::theme::Theme::read(settings.config.custom_accent_hex.as_deref());
+            let mut lines = vec![format!("Палитра {} / {} · Высокая контрастность: {}",
+                theme.light.to_hex(), theme.dark.to_hex(), if theme.high_contrast { "да" } else { "нет" })];
+            let packages = crate::e11_svg::find_e11_packages();
+            if packages.is_empty() { lines.push("Пакеты SVG не найдены".into()); }
+            for pkg in packages {
+                let state = crate::e11_svg::diagnose(&pkg, theme.light, theme.dark).unwrap_or_else(|e| e);
+                lines.push(format!("{}: {state}", pkg.package_name));
+            }
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                ui.set_diagnostics(lines.join("\n").into());
+                ui.set_busy(false);
+            });
+        });
+    });
     let connect = |action| {
         let weak = ui.as_weak();
         move || { if let Some(ui) = weak.upgrade() { dispatch(&ui, action); } }

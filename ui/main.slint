@@ -27,6 +27,8 @@ export component AccentWindow inherits Window {
     callback preview-changed();
     callback save();
     callback open-log();
+    callback diagnose();
+    in property <string> diagnostics;
     callback apply();
     callback revert();
     callback start-background();
@@ -102,10 +104,12 @@ export component AccentWindow inherits Window {
             }
             HorizontalBox {
                 padding: 0px;
+                Button { text: "Диагностика"; enabled: !root.busy; clicked => { root.diagnose(); } }
                 Button { text: "Открыть журнал"; clicked => { root.open-log(); } }
                 Button { text: "О программе"; clicked => { root.show-about = !root.show-about; } }
                 Text { text: root.version; color: Palette.foreground; vertical-alignment: center; }
             }
+            if root.diagnostics != "" : Text { text: root.diagnostics; wrap: word-wrap; color: Palette.foreground; }
             if root.show-about : AboutSlint { preferred-height: 128px; }
         }
     }
