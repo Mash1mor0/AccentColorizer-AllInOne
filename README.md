@@ -1,6 +1,6 @@
 # AccentColorizer — All-in-One
 
-**A portable Windows accent colorizer with a native Rust GUI and hardware Vulkan rendering.**
+**A portable graphical application for customizing the Windows accent color.**
 
 AccentColorizer brings the Windows accent color (or a custom RGB color) to classic Win32 controls, desktop and File Explorer selections, and optional Windows 11 Explorer SVG icons. It runs without a browser engine, external UI runtime, or a public command-line interface.
 
@@ -17,7 +17,7 @@ AccentColorizer brings the Windows accent color (or a custom RGB color) to class
 3. Double-click it to open the settings window. English is the default; choose English or Русский from the language selector. The language preference is saved separately. Choose the system accent or enter your own hexadecimal color.
 4. Select the Windows elements you want to recolor and click **Apply**.
 
-There is no installer. The shared light/dark Win32 default reference is embedded in the executable; no separate BIN file is required. The window uses Slint with FemtoVG/wgpu and **hardware Vulkan only**. DirectX, OpenGL, and software rendering are not fallbacks. Administrator rights are requested only for operations that require them.
+There is no installer. The shared light/dark Win32 default reference is embedded in the executable; no separate BIN file is required. Administrator rights are requested only for operations that require them.
 
 ## Features
 
@@ -64,8 +64,8 @@ The SVG option changes how Explorer resolves resources in SystemApps. Use Restor
 
 ## Recovery and troubleshooting
 
-- If the graphical window fails to initialize, verify that a hardware Vulkan-capable GPU and driver are available in the current Windows session.
-- The emergency recovery entry point **AccentColorizer.exe --recover** opens a native confirmation dialog without initializing Slint/Vulkan. It stops the worker and restores managed resources; disabling autostart remains a separate operation.
+- If the graphical window fails to open, check the graphics driver and try the emergency recovery option below.
+- The emergency recovery entry point **AccentColorizer.exe --recover** opens a native confirmation dialog without opening the settings window. It stops the worker and restores managed resources; disabling autostart remains a separate operation.
 - Settings and rotating logs are stored under **%LOCALAPPDATA%\AccentColorizer**.
 - A clean Windows restart before first use of the new recovery mechanism is important when an older version has already modified in-memory Win32 resources.
 - High contrast remains controlled by Windows. The application does not overwrite that palette.
