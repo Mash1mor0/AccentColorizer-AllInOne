@@ -68,15 +68,20 @@ static STOP_SIGNAL: AtomicUsize = AtomicUsize::new(0);
 
 static RUNNING: AtomicBool = AtomicBool::new(true);
 static IS_APPLYING: AtomicBool = AtomicBool::new(false);
-static CLEANED_UP: AtomicBool = AtomicBool::new(false);
-static CONFIG: Mutex<Option<AppConfig>> = Mutex::new(None);
 const WM_REGISTRY_CHANGE: u32 = 0x8001; // WM_APP + 1
 static PENDING_REFRESH: AtomicBool = AtomicBool::new(false);
-static LAST_THEME: Mutex<Option<Theme>> = Mutex::new(None);
-// Serialize the control-handler cleanup with theme updates on the window thread.
-static THEME_OPERATION: Mutex<()> = Mutex::new(());
-static SVG_APPLIED: Mutex<Vec<DiscoveredPackage>> = Mutex::new(Vec::new());
-static LAST_E11_ACCENT: Mutex<Option<(Rgb, Rgb)>> = Mutex::new(None);
+// Serialize control-handler cleanup with updates on the window thread.
+#[derive(Default)]
+struct Session {
+    config: Option<AppConfig>,
+    theme: Option<Theme>,
+    packages: Vec<DiscoveredPackage>,
+    palette: Option<(Rgb, Rgb)>,
+}
+
+static SESSION: Mutex<Session> = Mutex::new(Session {
+    config: None, theme: None, packages: Vec::new(), palette: None,
+});
 
 impl AppConfig {
     pub fn win32_enabled(&self) -> bool {
@@ -90,33 +95,25 @@ type FnWTSUnRegisterSessionNotification = unsafe extern "system" fn(HWND) -> i32
 
 pub fn cleanup_on_exit() {
     RUNNING.store(false, Ordering::SeqCst);
-    let _operation = THEME_OPERATION.lock().unwrap();
-    if CLEANED_UP.swap(true, Ordering::SeqCst) {
-        return;
-    }
-    let Some(config) = CONFIG.lock().unwrap().clone() else { return };
+    let mut session = SESSION.lock().unwrap();
+    let Some(config) = session.config.take() else { return };
     if config.win32_enabled() {
         crate::win32_theme::restore_sys_colors();
     }
-    restore_session_svg();
+    restore_session_svg(&mut session);
 }
 
-fn restore_session_svg() -> bool {
-    *LAST_E11_ACCENT.lock().unwrap() = None;
-    let mut changed = false;
-    SVG_APPLIED.lock().unwrap().retain(|pkg| {
+fn restore_session_svg(session: &mut Session) {
+    session.palette = None;
+    session.packages.retain(|pkg| {
         match revert_e11_colorization(std::slice::from_ref(pkg)) {
-            Ok(count) => {
-                changed |= count > 0;
-                false
-            }
+            Ok(_) => false,
             Err(e) => {
                 log_err!("[E11 SVG] Restore failed for {}: {e}", pkg.package_name);
                 true
             }
         }
     });
-    changed
 }
 
 unsafe extern "system" fn ctrl_handler(_ctrl_type: u32) -> i32 {
@@ -131,7 +128,7 @@ pub fn run_listener(config: AppConfig, stop: HANDLE) -> std::io::Result<()> {
     }
 
     let verify_svg = config.colorize_e11_svg;
-    *CONFIG.lock().unwrap() = Some(config);
+    SESSION.lock().unwrap().config = Some(config);
 
     unsafe {
         let instance = GetModuleHandleW(std::ptr::null());
@@ -189,7 +186,7 @@ pub fn run_listener(config: AppConfig, stop: HANDLE) -> std::io::Result<()> {
             return Err(std::io::Error::last_os_error());
         }
         sync_theme(hwnd, true, "startup", true);
-        if LAST_THEME.lock().unwrap().is_some_and(|theme| !theme.high_contrast) {
+        if SESSION.lock().unwrap().theme.is_some_and(|theme| !theme.high_contrast) {
             IS_APPLYING.store(true, Ordering::SeqCst);
             crate::system::broadcast_theme_refresh();
             IS_APPLYING.store(false, Ordering::SeqCst);
@@ -226,7 +223,7 @@ pub fn run_listener(config: AppConfig, stop: HANDLE) -> std::io::Result<()> {
             }
 
         cleanup_on_exit();
-        if !SVG_APPLIED.lock().unwrap().is_empty() {
+        if !SESSION.lock().unwrap().packages.is_empty() {
             return Err(std::io::Error::other("SVG restoration incomplete"));
         }
     }
@@ -330,25 +327,25 @@ pub fn apply_all_in_memory(config: &AppConfig, win_ver: WindowsVersion, theme: T
     );
 }
 
-fn apply_e11_if_needed(theme: Theme, verify: bool) {
+fn apply_e11_if_needed(session: &mut Session, theme: Theme, verify: bool) {
     let palette = theme.palette();
-    if !verify && *LAST_E11_ACCENT.lock().unwrap() == Some(palette) {
+    if !verify && session.palette == Some(palette) {
         return;
     }
     let packages = find_e11_packages();
     if packages.is_empty() {
-        *LAST_E11_ACCENT.lock().unwrap() = None;
+        session.palette = None;
         log_err!("No Explorer SVG packages found");
         return;
     }
-    *LAST_E11_ACCENT.lock().unwrap() = None;
+    session.palette = None;
     let mut count = 0;
     let mut all_applied = true;
     for pkg in packages {
         match apply_e11_colorization(std::slice::from_ref(&pkg), theme.light, theme.dark) {
             Ok(written) => {
                 count += written;
-                let mut applied = SVG_APPLIED.lock().unwrap();
+                let applied = &mut session.packages;
                 if !applied.iter().any(|p| p.images_dir == pkg.images_dir) {
                     applied.push(pkg);
                 }
@@ -360,7 +357,7 @@ fn apply_e11_if_needed(theme: Theme, verify: bool) {
         }
     }
     if all_applied {
-        *LAST_E11_ACCENT.lock().unwrap() = Some(palette);
+        session.palette = Some(palette);
     }
     if count > 0 {
         log_info!("[E11 SVG] Patched {} SVG glyph(s).", count);
@@ -444,12 +441,12 @@ unsafe extern "system" fn wndproc(
 }
 
 fn sync_theme(hwnd: HWND, force: bool, source: &str, verify: bool) {
-    let _operation = THEME_OPERATION.lock().unwrap();
+    let mut session = SESSION.lock().unwrap();
     if !RUNNING.load(Ordering::SeqCst) || IS_APPLYING.swap(true, Ordering::SeqCst) {
         return;
     }
 
-    let config = match CONFIG.lock().unwrap().clone() {
+    let config = match session.config.clone() {
         Some(c) => c,
         None => {
             IS_APPLYING.store(false, Ordering::SeqCst);
@@ -459,7 +456,7 @@ fn sync_theme(hwnd: HWND, force: bool, source: &str, verify: bool) {
     let win_ver = detect_windows_version();
 
     let theme = Theme::read(config.custom_accent_hex.as_deref());
-    let previous = LAST_THEME.lock().unwrap().replace(theme);
+    let previous = session.theme.replace(theme);
     if needs_refresh(previous, theme, force) {
         log_info!("[Listener] {} theme: {:?}", source, theme);
         if theme.high_contrast {
@@ -471,10 +468,10 @@ fn sync_theme(hwnd: HWND, force: bool, source: &str, verify: bool) {
         apply_all_in_memory(&config, win_ver, theme);
     }
     if theme.high_contrast {
-        restore_session_svg();
+        restore_session_svg(&mut session);
     } else if config.colorize_e11_svg && win_ver >= WindowsVersion::Win11 {
-        apply_e11_if_needed(theme, verify);
-        if LAST_E11_ACCENT.lock().unwrap().is_none() && source != "retry" {
+        apply_e11_if_needed(&mut session, theme, verify);
+        if session.palette.is_none() && source != "retry" {
             unsafe { SetTimer(hwnd, TIMER_RETRY, 5_000, None); }
         } else {
             unsafe { KillTimer(hwnd, TIMER_RETRY); }
