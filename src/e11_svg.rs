@@ -29,7 +29,6 @@ pub struct DiscoveredPackage {
 struct SvgTemplate {
     rel_path: PathBuf,
     content: String,
-    theme: &'static str,
 }
 
 pub fn is_reparse_point(path: &Path) -> bool {
@@ -122,7 +121,12 @@ pub fn find_e11_packages() -> Vec<DiscoveredPackage> {
     packages
 }
 
-fn copy_dir_all(src: &Path, dst: &Path) -> io::Result<()> {
+fn themed_svg(relative: &Path) -> bool {
+    matches!(relative.parent().and_then(Path::to_str), Some("theme-light" | "theme-dark"))
+        && relative.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
+}
+
+fn copy_other_assets(root: &Path, src: &Path, dst: &Path) -> io::Result<()> {
     fs::create_dir_all(dst)?;
     for entry in fs::read_dir(src)? {
         let entry = entry?;
@@ -133,8 +137,8 @@ fn copy_dir_all(src: &Path, dst: &Path) -> io::Result<()> {
             return Err(io::Error::other(format!("Refusing to copy a reparse point: {}", from.display())));
         }
         if ty.is_dir() {
-            copy_dir_all(&from, &to)?;
-        } else {
+            copy_other_assets(root, &from, &to)?;
+        } else if !themed_svg(from.strip_prefix(root).unwrap()) {
             fs::copy(&from, &to)?;
         }
     }
@@ -268,7 +272,7 @@ pub fn ensure_junction_setup(pkg: &DiscoveredPackage) -> Result<PathBuf, String>
     Ok(storage)
 }
 
-fn load_templates(pkg: &DiscoveredPackage) -> Result<Vec<SvgTemplate>, String> {
+fn load_templates(pkg: &DiscoveredPackage, light: &str, dark: &str, spotlight: &str) -> Result<Vec<SvgTemplate>, String> {
     let src_root = if pkg.genuine_orig_dir.exists() {
         &pkg.genuine_orig_dir
     } else {
@@ -284,14 +288,18 @@ fn load_templates(pkg: &DiscoveredPackage) -> Result<Vec<SvgTemplate>, String> {
                 let entry = entry.map_err(|e| e.to_string())?;
                 let path = entry.path();
                 if is_reparse_point(&path) { return Err(format!("Unexpected link: {}", path.display())); }
-                if path.extension().and_then(|s| s.to_str()) == Some("svg") {
+                if themed_svg(path.strip_prefix(src_root).unwrap()) {
                         let content = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
                         let file_name = entry.file_name();
                         let rel_path = PathBuf::from(theme_dir_name).join(file_name);
                         list.push(SvgTemplate {
                             rel_path,
-                            content,
-                            theme: theme_name,
+                            content: if theme_name == "light" {
+                                let c = replace_color_ignore_case(&content, DEFAULT_LIGHT_HEX, light);
+                                replace_color_ignore_case(&c, SPOTLIGHT_DEFAULT_LIGHT, spotlight)
+                            } else {
+                                replace_color_ignore_case(&content, DEFAULT_DARK_HEX, dark)
+                            },
                         });
                     }
             }
@@ -378,7 +386,7 @@ fn apply_package(pkg: &DiscoveredPackage, light: &str, dark: &str, spotlight: &s
     } else if read_target_record(pkg)?.is_some() {
         return Err("An incomplete change exists; run revert first".into());
     }
-    let templates = load_templates(pkg)?;
+    let templates = load_templates(pkg, light, dark, spotlight)?;
     let source = if original.is_dir() { original } else { live };
     fs::create_dir_all(root).map_err(|e| e.to_string())?;
     if previous.exists() {
@@ -393,17 +401,11 @@ fn apply_package(pkg: &DiscoveredPackage, light: &str, dark: &str, spotlight: &s
         STAGE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     fs::create_dir(&stage).map_err(|e| e.to_string())?;
     let result = (|| -> Result<usize, String> {
-        copy_dir_all(source, &stage).map_err(|e| format!("Cannot stage {}: {e}", source.display()))?;
+        copy_other_assets(source, source, &stage).map_err(|e| format!("Cannot stage {}: {e}", source.display()))?;
         for t in templates.iter() {
-            let patched = if t.theme == "light" {
-                let c = replace_color_ignore_case(&t.content, DEFAULT_LIGHT_HEX, light);
-                replace_color_ignore_case(&c, SPOTLIGHT_DEFAULT_LIGHT, spotlight)
-            } else {
-                replace_color_ignore_case(&t.content, DEFAULT_DARK_HEX, dark)
-            };
             let path = stage.join(&t.rel_path);
             fs::File::create(&path).and_then(|mut f| {
-                f.write_all(patched.as_bytes())?;
+                f.write_all(t.content.as_bytes())?;
                 f.sync_all()
             }).map_err(|e| format!("Cannot stage {}: {e}", path.display()))?;
         }
