@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod integration;
 mod junction;
 use junction::*;
 mod templates;
