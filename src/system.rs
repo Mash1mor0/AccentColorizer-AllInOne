@@ -227,50 +227,6 @@ pub fn restart_explorer() -> std::io::Result<()> {
     Ok(())
 }
 
-// Explorer can consume the Windows color event before the SVG directory is ready.
-// Target its existing windows only, without rebroadcasting to our own listener.
-pub(crate) fn refresh_explorer() {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        FindWindowExW, PostMessageW, SMTO_ABORTIFHUNG, WM_SETTINGCHANGE, WM_THEMECHANGED,
-    };
-    let class = encode_wide("CabinetWClass");
-    let setting = encode_wide("ImmersiveColorSet");
-    let mut window = std::ptr::null_mut();
-    let mut count = 0;
-    unsafe {
-        SHChangeNotify(
-            SHCNE_ASSOCCHANGED as i32,
-            SHCNF_IDLIST,
-            std::ptr::null(),
-            std::ptr::null(),
-        );
-        loop {
-            window = FindWindowExW(
-                std::ptr::null_mut(),
-                window,
-                class.as_ptr(),
-                std::ptr::null(),
-            );
-            if window.is_null() {
-                break;
-            }
-            SendMessageTimeoutW(
-                window,
-                WM_SETTINGCHANGE,
-                0,
-                setting.as_ptr() as isize,
-                SMTO_ABORTIFHUNG,
-                100,
-                std::ptr::null_mut(),
-            );
-            if PostMessageW(window, WM_THEMECHANGED, 0, 0) != 0 {
-                count += 1;
-            }
-        }
-    }
-    crate::log_info!("Explorer refresh requested for {count} window(s)");
-}
-
 pub fn broadcast_theme_refresh() {
     const HWND_BROADCAST: windows_sys::Win32::Foundation::HWND =
         0xFFFF as windows_sys::Win32::Foundation::HWND;

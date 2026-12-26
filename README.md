@@ -83,6 +83,8 @@ Operations that affect the system request administrator privileges separately. C
 
 **Диагностика** inspects Explorer packages and checks managed SVG files against the selected palette. It does not apply changes. **Открыть журнал** opens `%LOCALAPPDATA%\AccentColorizer\AccentColorizer.log`. One previous log is retained at the 1 MiB rotation threshold.
 
+The settings window displays the current Windows accent and its hex value independently of the custom color field. Explorer can keep command bar icons loaded after an accent change. If an existing toolbar still shows the previous color, open a new Explorer window. Background mode does not close windows or toggle the Windows theme.
+
 Background mode watches the Explorer accent key and checks SVG contents every 30 seconds when SVG is enabled. A failed update gets an additional retry after five seconds. Unchanged sets are left in place. If both original and live directories are present after a Windows update, inspect the conflict manually before proceeding.
 
 If the settings window cannot open, run `AccentColorizer.exe --recover`. Confirm the native prompt. Windows may ask for elevation separately for stopping the worker and restoring resources. For legacy junctions without a target record, run the new executable from the original installation folder. This does not disable autostart.

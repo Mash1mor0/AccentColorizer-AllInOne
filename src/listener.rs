@@ -341,16 +341,16 @@ pub fn apply_all_in_memory(config: &AppConfig, win_ver: WindowsVersion, theme: T
     );
 }
 
-fn apply_e11_if_needed(session: &mut Session, theme: Theme, verify: bool) -> bool {
+fn apply_e11_if_needed(session: &mut Session, theme: Theme, verify: bool) {
     let palette = theme.palette();
     if !verify && session.palette == Some(palette) {
-        return false;
+        return;
     }
     let packages = find_e11_packages();
     if packages.is_empty() {
         session.palette = None;
         log_err!("No Explorer SVG packages found");
-        return false;
+        return;
     }
     session.palette = None;
     let mut count = 0;
@@ -376,7 +376,6 @@ fn apply_e11_if_needed(session: &mut Session, theme: Theme, verify: bool) -> boo
     if count > 0 {
         log_info!("[E11 SVG] Patched {} SVG glyph(s).", count);
     }
-    count > 0
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -490,14 +489,10 @@ fn sync_theme(hwnd: HWND, force: bool, source: &str, verify: bool) {
         }
         apply_all_in_memory(&config, win_ver, theme);
     }
-    let mut refresh = false;
     if theme.high_contrast {
         restore_session_svg(&mut session);
     } else if config.colorize_e11_svg && win_ver >= WindowsVersion::Win11 {
-        let published = apply_e11_if_needed(&mut session, theme, verify);
-        refresh = previous.is_some_and(|old| {
-            published || old.apps_dark != theme.apps_dark || old.system_dark != theme.system_dark
-        });
+        apply_e11_if_needed(&mut session, theme, verify);
         if session.palette.is_none() && source != "retry" {
             unsafe {
                 SetTimer(hwnd, TIMER_RETRY, 5_000, None);
@@ -507,10 +502,6 @@ fn sync_theme(hwnd: HWND, force: bool, source: &str, verify: bool) {
                 KillTimer(hwnd, TIMER_RETRY);
             }
         }
-    }
-    drop(session);
-    if refresh {
-        crate::system::refresh_explorer();
     }
     IS_APPLYING.store(false, Ordering::SeqCst);
 }
