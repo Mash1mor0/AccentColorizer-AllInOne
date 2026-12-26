@@ -226,6 +226,9 @@ pub fn run_listener(config: AppConfig, stop: HANDLE) -> std::io::Result<()> {
             }
 
         cleanup_on_exit();
+        if !SVG_APPLIED.lock().unwrap().is_empty() {
+            return Err(std::io::Error::other("SVG restoration incomplete"));
+        }
     }
     Ok(())
 }

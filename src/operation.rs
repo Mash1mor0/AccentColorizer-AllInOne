@@ -15,6 +15,7 @@ use crate::system::{self, OperationLock, WindowsVersion};
 use crate::theme::Theme;
 
 const PREFIX: &str = "--accentcolorizer-worker-v1=";
+const RESTORED_EVENT: &str = r"Local\AccentColorizer.Restored.v1";
 const STOP_EVENT: &str = r"Local\AccentColorizer.Stop.v1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +62,7 @@ pub(crate) enum Outcome {
     Background = 17,
     NoSvgPackages = 18,
     WindowsOperation = 19,
+    RecoveryUnconfirmed = 20,
 }
 
 fn failure(outcome: Outcome, error: impl std::fmt::Display) -> Outcome {
@@ -124,12 +126,17 @@ pub(crate) fn execute(request: Request) -> Outcome {
             Outcome::Ok
         }
         Action::Watch => {
-            let signal = match Signal::create() {
+            let restored = match Signal::create(RESTORED_EVENT) {
+                Ok(s) => s,
+                Err(e) => return failure(Outcome::Background, e),
+            };
+            let signal = match Signal::create(STOP_EVENT) {
                 Ok(s) => s,
                 Err(e) => return failure(Outcome::Background, e),
             };
             match run_listener(config, signal.0) {
-                Ok(()) => Outcome::Ok,
+                Ok(()) if unsafe { SetEvent(restored.0) } != 0 => Outcome::Ok,
+                Ok(()) => failure(Outcome::Background, io::Error::last_os_error()),
                 Err(e) => failure(Outcome::Background, e),
             }
         }
@@ -142,8 +149,8 @@ impl Drop for Signal {
     fn drop(&mut self) { unsafe { CloseHandle(self.0); } }
 }
 impl Signal {
-    fn create() -> io::Result<Self> {
-        let name = encode_wide(STOP_EVENT);
+    fn create(event: &str) -> io::Result<Self> {
+        let name = encode_wide(event);
         let handle = unsafe { CreateEventW(std::ptr::null(), 1, 0, name.as_ptr()) };
         let status = unsafe { GetLastError() };
         if handle.is_null() { return Err(io::Error::from_raw_os_error(status as i32)); }
@@ -162,6 +169,9 @@ fn stop_background() -> Outcome {
             else { failure(Outcome::WindowsOperation, error) };
     }
     let signal = Signal(handle);
+    use windows_sys::Win32::System::Threading::{SYNCHRONIZATION_SYNCHRONIZE, WaitForSingleObject};
+    let ack = unsafe { OpenEventW(SYNCHRONIZATION_SYNCHRONIZE, 0, encode_wide(RESTORED_EVENT).as_ptr()) };
+    let restored = (!ack.is_null()).then(|| Signal(ack));
     if unsafe { SetEvent(signal.0) } == 0 {
         return failure(Outcome::WindowsOperation, io::Error::last_os_error());
     }
@@ -170,7 +180,9 @@ fn stop_background() -> Outcome {
     let until = Instant::now() + Duration::from_secs(15);
     loop {
         match OperationLock::acquire() {
-            Ok(_) => return Outcome::Ok,
+            Ok(_) => return if restored.is_some_and(|ack| unsafe {
+                WaitForSingleObject(ack.0, 0) == windows_sys::Win32::Foundation::WAIT_OBJECT_0
+            }) { Outcome::Ok } else { Outcome::RecoveryUnconfirmed },
             Err(e) if e.kind() == io::ErrorKind::WouldBlock && Instant::now() < until => {
                 std::thread::sleep(Duration::from_millis(100));
             }
