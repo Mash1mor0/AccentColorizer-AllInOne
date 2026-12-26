@@ -61,6 +61,7 @@ const WM_ENDSESSION: u32 = 0x0016;
 const WTS_SESSION_UNLOCK: usize = 0x8;
 const NOTIFY_FOR_THIS_SESSION: u32 = 0;
 const TIMER_TRAILING_CHECK: usize = 1002;
+const TIMER_RETRY: usize = 1005;
 const TIMER_VERIFY: usize = 1004;
 const TIMER_STOP_CHECK: usize = 1003;
 static STOP_SIGNAL: AtomicUsize = AtomicUsize::new(0);
@@ -187,7 +188,7 @@ pub fn run_listener(config: AppConfig, stop: HANDLE) -> std::io::Result<()> {
         if verify_svg && SetTimer(hwnd, TIMER_VERIFY, 30_000, None) == 0 {
             return Err(std::io::Error::last_os_error());
         }
-        sync_theme(true, "startup", true);
+        sync_theme(hwnd, true, "startup", true);
         if LAST_THEME.lock().unwrap().is_some_and(|theme| !theme.high_contrast) {
             IS_APPLYING.store(true, Ordering::SeqCst);
             crate::system::broadcast_theme_refresh();
@@ -333,6 +334,8 @@ fn apply_e11_if_needed(config: &AppConfig, theme: Theme, verify: bool) {
     }
     let packages = find_e11_packages();
     if packages.is_empty() {
+        *LAST_E11_ACCENT.lock().unwrap() = None;
+        log_err!("No Explorer SVG packages found");
         return;
     }
     *LAST_E11_ACCENT.lock().unwrap() = None;
@@ -406,13 +409,17 @@ unsafe extern "system" fn wndproc(
                 }
                 return 0;
             }
+            if wparam == TIMER_RETRY && !IS_APPLYING.load(Ordering::SeqCst) {
+                unsafe { KillTimer(hwnd, TIMER_RETRY); }
+                sync_theme(hwnd, false, "retry", true);
+            }
             if wparam == TIMER_VERIFY && !IS_APPLYING.load(Ordering::SeqCst) {
-                sync_theme(false, "verification", true);
+                sync_theme(hwnd, false, "verification", true);
             }
             if wparam == TIMER_TRAILING_CHECK && !IS_APPLYING.load(Ordering::SeqCst) {
                 unsafe { KillTimer(hwnd, TIMER_TRAILING_CHECK); }
                 let force = PENDING_REFRESH.swap(false, Ordering::SeqCst);
-                sync_theme(force, "Windows", force);
+                sync_theme(hwnd, force, "Windows", force);
             }
             0
         }
@@ -436,7 +443,7 @@ unsafe extern "system" fn wndproc(
     }
 }
 
-fn sync_theme(force: bool, source: &str, verify: bool) {
+fn sync_theme(hwnd: HWND, force: bool, source: &str, verify: bool) {
     let _operation = THEME_OPERATION.lock().unwrap();
     if !RUNNING.load(Ordering::SeqCst) || IS_APPLYING.swap(true, Ordering::SeqCst) {
         return;
@@ -469,6 +476,11 @@ fn sync_theme(force: bool, source: &str, verify: bool) {
         }
     } else if config.colorize_e11_svg && win_ver >= WindowsVersion::Win11 {
         apply_e11_if_needed(&config, theme, verify);
+        if LAST_E11_ACCENT.lock().unwrap().is_none() && source != "retry" {
+            unsafe { SetTimer(hwnd, TIMER_RETRY, 5_000, None); }
+        } else {
+            unsafe { KillTimer(hwnd, TIMER_RETRY); }
+        }
     }
     IS_APPLYING.store(false, Ordering::SeqCst);
 }
