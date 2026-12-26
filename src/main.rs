@@ -1,58 +1,32 @@
 #![windows_subsystem = "windows"]
 
-use std::env;
-use windows_sys::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
-
-mod cli;
+mod acl_journal;
 mod color;
 mod e11_svg;
 mod listener;
+mod operation;
 mod security;
+mod settings;
 mod system;
+mod theme;
+mod ui;
 mod win32_theme;
 
 fn main() {
-    let args: Vec<String> = env::args().collect();
-
-    // Auto-elevate to Administrator by default if not already elevated
-    if !system::is_elevated() {
-        let args_str: Vec<&str> = args.iter().skip(1).map(|s| s.as_str()).collect();
-        system::run_elevated_self(&args_str);
-        return;
+    let mut args = std::env::args_os().skip(1);
+    if let Some(argument) = args.next() {
+        let outcome = if let (Some(request), None) = (
+            argument.to_str().and_then(operation::Request::parse),
+            args.next(),
+        ) {
+            operation::execute(request)
+        } else {
+            operation::Outcome::InvalidRequest
+        };
+        std::process::exit(outcome as i32);
     }
-
-    // If run from a command prompt with interactive CLI commands (apply, revert, --help, etc.),
-    // attach to the caller's console so stdout/stderr print cleanly without popping up a new window.
-    let is_interactive = args.len() > 1
-        && matches!(
-            args[1].to_ascii_lowercase().as_str(),
-            "apply"
-                | "--apply"
-                | "-apply"
-                | "revert"
-                | "restore"
-                | "--revert"
-                | "-revert"
-                | "autostart"
-                | "--autostart"
-                | "install"
-                | "--install"
-                | "uninstall"
-                | "--uninstall"
-                | "remove-autostart"
-                | "--remove-autostart"
-                | "--help"
-                | "-h"
-                | "help"
-                | "/?"
-                | "--version"
-                | "-v"
-        );
-    if is_interactive {
-        unsafe {
-            AttachConsole(ATTACH_PARENT_PROCESS);
-        }
+    if let Err(error) = ui::run() {
+        ui::show_startup_error(error.as_ref());
+        std::process::exit(1);
     }
-
-    cli::run_cli();
 }

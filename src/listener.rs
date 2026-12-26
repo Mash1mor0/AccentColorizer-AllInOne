@@ -1,6 +1,5 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
-use std::time::Instant;
 
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, WAIT_OBJECT_0, WPARAM};
 use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
@@ -9,7 +8,7 @@ use windows_sys::Win32::System::Registry::{
     HKEY_CURRENT_USER, RegCloseKey, RegNotifyChangeKeyValue, RegOpenKeyExW, KEY_NOTIFY,
     REG_NOTIFY_CHANGE_LAST_SET,
 };
-use windows_sys::Win32::System::Threading::{CreateEventW, WaitForMultipleObjects};
+use windows_sys::Win32::System::Threading::{CreateEventW, WaitForMultipleObjects, WaitForSingleObject};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     ChangeWindowMessageFilter, ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW,
     DispatchMessageW, GetMessageW, KillTimer, PostMessageW, PostQuitMessage, RegisterClassExW,
@@ -17,13 +16,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WNDCLASSEXW,
 };
 
-use crate::color::{encode_wide, get_current_dark_system_accent, get_current_system_accent, Rgb};
-use crate::e11_svg::{apply_e11_colorization, find_e11_packages};
+use crate::color::{encode_wide, Rgb};
+use crate::theme::{Theme, PERSONALIZE};
+use crate::e11_svg::{apply_e11_colorization, find_e11_packages, revert_e11_colorization, DiscoveredPackage};
 use crate::system::{detect_windows_version, restart_explorer, WindowsVersion};
 use crate::win32_theme::{modify_styles, modify_sys_colors};
 use crate::{log_err, log_info};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppConfig {
     pub colorize_menus: bool,
     pub colorize_progress_bar: bool,
@@ -39,7 +39,7 @@ impl Default for AppConfig {
         Self {
             colorize_menus: true,
             colorize_progress_bar: true,
-            colorize_e11_svg: true,
+            colorize_e11_svg: false,
             colorize_explorer_selection: true,
             colorize_desktop_selection: true,
             restart_explorer: false,
@@ -61,28 +61,60 @@ const WM_ENDSESSION: u32 = 0x0016;
 const WTS_SESSION_UNLOCK: usize = 0x8;
 const NOTIFY_FOR_THIS_SESSION: u32 = 0;
 const TIMER_TRAILING_CHECK: usize = 1002;
+const TIMER_STOP_CHECK: usize = 1003;
+static STOP_SIGNAL: AtomicUsize = AtomicUsize::new(0);
 
 static RUNNING: AtomicBool = AtomicBool::new(true);
 static IS_APPLYING: AtomicBool = AtomicBool::new(false);
 static CLEANED_UP: AtomicBool = AtomicBool::new(false);
 static CONFIG: Mutex<Option<AppConfig>> = Mutex::new(None);
-static LAST_ACCENT: Mutex<Option<Rgb>> = Mutex::new(None);
-static LAST_E11_ACCENT: Mutex<Option<Rgb>> = Mutex::new(None);
-static LAST_APPLIED_TIME: Mutex<Option<Instant>> = Mutex::new(None);
+const WM_REGISTRY_CHANGE: u32 = 0x8001; // WM_APP + 1
+static PENDING_REFRESH: AtomicBool = AtomicBool::new(false);
+static LAST_THEME: Mutex<Option<Theme>> = Mutex::new(None);
+// Serialize the control-handler cleanup with theme updates on the window thread.
+static THEME_OPERATION: Mutex<()> = Mutex::new(());
+static SVG_APPLIED: Mutex<Vec<DiscoveredPackage>> = Mutex::new(Vec::new());
+static LAST_E11_ACCENT: Mutex<Option<(Rgb, Rgb)>> = Mutex::new(None);
+
+impl AppConfig {
+    pub fn win32_enabled(&self) -> bool {
+        self.colorize_menus || self.colorize_progress_bar
+            || self.colorize_explorer_selection || self.colorize_desktop_selection
+    }
+}
 
 type FnWTSRegisterSessionNotification = unsafe extern "system" fn(HWND, u32) -> i32;
 type FnWTSUnRegisterSessionNotification = unsafe extern "system" fn(HWND) -> i32;
 
 pub fn cleanup_on_exit() {
+    RUNNING.store(false, Ordering::SeqCst);
+    let _operation = THEME_OPERATION.lock().unwrap();
     if CLEANED_UP.swap(true, Ordering::SeqCst) {
         return;
     }
-    log_info!("[Shutdown] Restoring factory icons and system colors...");
-    crate::win32_theme::restore_sys_colors();
-    let packages = find_e11_packages();
-    if !packages.is_empty() {
-        let _ = crate::e11_svg::revert_e11_colorization(&packages);
+    let Some(config) = CONFIG.lock().unwrap().clone() else { return };
+    if config.win32_enabled() {
+        crate::win32_theme::restore_sys_colors();
     }
+    restore_session_svg();
+}
+
+fn restore_session_svg() -> bool {
+    *LAST_E11_ACCENT.lock().unwrap() = None;
+    let mut changed = false;
+    SVG_APPLIED.lock().unwrap().retain(|pkg| {
+        match revert_e11_colorization(std::slice::from_ref(pkg)) {
+            Ok(count) => {
+                changed |= count > 0;
+                false
+            }
+            Err(e) => {
+                log_err!("[E11 SVG] Restore failed for {}: {e}", pkg.package_name);
+                true
+            }
+        }
+    });
+    changed
 }
 
 unsafe extern "system" fn ctrl_handler(_ctrl_type: u32) -> i32 {
@@ -90,38 +122,13 @@ unsafe extern "system" fn ctrl_handler(_ctrl_type: u32) -> i32 {
     0
 }
 
-pub fn run_listener(config: AppConfig) {
-    let win_ver = detect_windows_version();
-
+pub fn run_listener(config: AppConfig, stop: HANDLE) -> std::io::Result<()> {
+    STOP_SIGNAL.store(stop as usize, Ordering::SeqCst);
     unsafe {
         SetConsoleCtrlHandler(Some(ctrl_handler), 1);
     }
 
-    // Initial apply on daemon startup
-    let initial_accent = match &config.custom_accent_hex {
-        Some(hex) => Rgb::from_hex(hex).unwrap_or_else(get_current_system_accent),
-        None => get_current_system_accent(),
-    };
-
-    log_info!("[Listener] Initializing colors (Accent: {})...", initial_accent.to_hex());
-    apply_all_in_memory(&config, win_ver, initial_accent);
-    log_info!("[Win32] Applied system and theme colors in memory.");
-
-    // Initial check for E11 SVG if enabled
-    if config.colorize_e11_svg && win_ver >= WindowsVersion::Win11 {
-        apply_e11_if_needed(&config, initial_accent);
-    }
-
-    {
-        *CONFIG.lock().unwrap() = Some(config);
-        *LAST_ACCENT.lock().unwrap() = Some(initial_accent);
-        *LAST_E11_ACCENT.lock().unwrap() = Some(initial_accent);
-        *LAST_APPLIED_TIME.lock().unwrap() = Some(Instant::now());
-    }
-
-    // Broadcast theme refresh pulse so running Explorer flushes its cache immediately
-    crate::system::broadcast_theme_refresh();
-    log_info!("[System] Broadcasted theme refresh pulse to flush Explorer cache.");
+    *CONFIG.lock().unwrap() = Some(config);
 
     unsafe {
         let instance = GetModuleHandleW(std::ptr::null());
@@ -134,8 +141,7 @@ pub fn run_listener(config: AppConfig) {
         wcex.lpszClassName = class_name.as_ptr();
 
         if RegisterClassExW(&wcex) == 0 {
-            log_err!("Failed to register window class.");
-            return;
+            return Err(std::io::Error::last_os_error());
         }
 
         let hwnd = CreateWindowExW(
@@ -154,8 +160,7 @@ pub fn run_listener(config: AppConfig) {
         );
 
         if hwnd.is_null() {
-            log_err!("Failed to create listener window.");
-            return;
+            return Err(std::io::Error::last_os_error());
         }
 
         // CRITICAL FOR ELEVATED DAEMON (UIPI Bypass):
@@ -173,6 +178,17 @@ pub fn run_listener(config: AppConfig) {
             ChangeWindowMessageFilter(m, MSGFLT_ADD);
             ChangeWindowMessageFilterEx(hwnd, m, MSGFLT_ALLOW, std::ptr::null_mut());
         }
+
+        if SetTimer(hwnd, TIMER_STOP_CHECK, 250, None) == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        sync_theme(true, "startup");
+        if LAST_THEME.lock().unwrap().is_some_and(|theme| !theme.high_contrast) {
+            IS_APPLYING.store(true, Ordering::SeqCst);
+            crate::system::broadcast_theme_refresh();
+            IS_APPLYING.store(false, Ordering::SeqCst);
+        }
+        SetTimer(hwnd, TIMER_TRAILING_CHECK, 200, None);
 
         // Secondary bulletproof mechanism: Monitor Windows Theme & Personalization registry keys
         let hwnd_raw = hwnd as usize;
@@ -205,12 +221,13 @@ pub fn run_listener(config: AppConfig) {
 
         cleanup_on_exit();
     }
+    Ok(())
 }
 
 fn watch_registry_changes(hwnd_raw: usize) {
     let hwnd = hwnd_raw as HWND;
     let keys_to_watch = [
-        r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+        PERSONALIZE,
         r"Software\Microsoft\Windows\DWM",
         r"Control Panel\Desktop",
     ];
@@ -263,10 +280,6 @@ fn watch_registry_changes(hwnd_raw: usize) {
 
             if res < WAIT_OBJECT_0 + events.len() as u32 {
                 let idx = (res - WAIT_OBJECT_0) as usize;
-                // Post WM_THEMECHANGED into our window message queue.
-                // Because this is posted from within our own process, UIPI never blocks it.
-                PostMessageW(hwnd, WM_THEMECHANGED, 0, 0);
-
                 // Re-register notification for this key
                 RegNotifyChangeKeyValue(
                     opened_keys[idx],
@@ -275,6 +288,7 @@ fn watch_registry_changes(hwnd_raw: usize) {
                     events[idx],
                     1,
                 );
+                PostMessageW(hwnd, WM_REGISTRY_CHANGE, 0, 0);
             }
         }
 
@@ -287,9 +301,14 @@ fn watch_registry_changes(hwnd_raw: usize) {
     }
 }
 
-pub fn apply_all_in_memory(config: &AppConfig, win_ver: WindowsVersion, accent: Rgb) {
-    let accent_h = accent.to_hsv().h;
-    modify_sys_colors(accent_h);
+pub fn apply_all_in_memory(config: &AppConfig, win_ver: WindowsVersion, theme: Theme) {
+    if theme.high_contrast || !config.win32_enabled() {
+        return;
+    }
+    let accent_h = theme.light.to_hsv().h;
+    if config.colorize_menus {
+        modify_sys_colors(accent_h);
+    }
     modify_styles(
         accent_h,
         win_ver,
@@ -297,32 +316,43 @@ pub fn apply_all_in_memory(config: &AppConfig, win_ver: WindowsVersion, accent: 
         config.colorize_progress_bar,
         config.colorize_explorer_selection,
         config.colorize_desktop_selection,
+        theme.apps_dark,
     );
 }
 
-fn apply_e11_if_needed(config: &AppConfig, light_accent: Rgb) {
-    // Avoid redundant disk I/O if SVGs are already patched with this exact color
-    {
-        let mut e11_guard = LAST_E11_ACCENT.lock().unwrap();
-        if *e11_guard == Some(light_accent) {
-            return;
-        }
-        *e11_guard = Some(light_accent);
+fn apply_e11_if_needed(config: &AppConfig, theme: Theme) {
+    let palette = theme.palette();
+    if *LAST_E11_ACCENT.lock().unwrap() == Some(palette) {
+        return;
     }
-
-    let dark_accent = match &config.custom_accent_hex {
-        Some(hex) => Rgb::from_hex(hex).unwrap_or_else(get_current_dark_system_accent),
-        None => get_current_dark_system_accent(),
-    };
-
     let packages = find_e11_packages();
-    if !packages.is_empty() {
-        match apply_e11_colorization(&packages, light_accent, dark_accent) {
-            Ok(count) => log_info!("[E11 SVG] Successfully patched {} SVG glyph(s).", count),
-            Err(e) => log_err!("[E11 SVG] Warning patching glyphs: {}", e),
+    if packages.is_empty() {
+        return;
+    }
+    *LAST_E11_ACCENT.lock().unwrap() = None;
+    let mut count = 0;
+    let mut all_applied = true;
+    for pkg in packages {
+        match apply_e11_colorization(std::slice::from_ref(&pkg), theme.light, theme.dark) {
+            Ok(written) => {
+                count += written;
+                let mut applied = SVG_APPLIED.lock().unwrap();
+                if !applied.iter().any(|p| p.images_dir == pkg.images_dir) {
+                    applied.push(pkg);
+                }
+            }
+            Err(e) => {
+                all_applied = false;
+                log_err!("[E11 SVG] {}: {e}", pkg.package_name);
+            }
         }
+    }
+    if all_applied {
+        *LAST_E11_ACCENT.lock().unwrap() = Some(palette);
+    }
+    if count > 0 {
+        log_info!("[E11 SVG] Patched {} SVG glyph(s).", count);
         if config.restart_explorer {
-            log_info!("[Explorer] Restarting explorer.exe to flush icon cache...");
             restart_explorer();
         }
     }
@@ -335,54 +365,44 @@ unsafe extern "system" fn wndproc(
     lparam: LPARAM,
 ) -> LRESULT {
     match msg {
-        WM_DWMCOLORIZATIONCOLORCHANGED
+        WM_REGISTRY_CHANGE
+        | WM_DWMCOLORIZATIONCOLORCHANGED
         | WM_DPICHANGED
         | WM_THEMECHANGED
         | WM_SETTINGCHANGE
         | WM_SYSCOLORCHANGE => {
-            // If already applying, prevent re-entrancy (e.g. SetSysColors sending WM_SYSCOLORCHANGE)
-            if IS_APPLYING.load(Ordering::SeqCst) {
+            // Coalesce native theme reloads, including reloads with the same accent.
+            // Ignore our own SetSysColors notification.
+            if !RUNNING.load(Ordering::SeqCst) || (msg == WM_SYSCOLORCHANGE && IS_APPLYING.load(Ordering::SeqCst)) {
                 return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
             }
-
-            let msg_name = match msg {
-                WM_DWMCOLORIZATIONCOLORCHANGED => "WM_DWMCOLORIZATIONCOLORCHANGED",
-                WM_DPICHANGED => "WM_DPICHANGED",
-                WM_THEMECHANGED => "WM_THEMECHANGED",
-                WM_SETTINGCHANGE => "WM_SETTINGCHANGE",
-                WM_SYSCOLORCHANGE => "WM_SYSCOLORCHANGE",
-                _ => "UNKNOWN",
-            };
-
-            log_info!("[Event] Theme/accent change event: {} (0x{:04X})", msg_name, msg);
-
-            let is_theme_changed = msg == WM_THEMECHANGED;
-
-            // Trigger color update IMMEDIATELY on the very first message!
-            // No debounce delay: runs simultaneously as Windows switches theme.
-            trigger_immediate_color_update(is_theme_changed, msg_name);
-
-            // Schedule a trailing check to catch any late palette adjustments from Windows
+            if matches!(msg, WM_THEMECHANGED | WM_DPICHANGED | WM_SYSCOLORCHANGE) {
+                PENDING_REFRESH.store(true, Ordering::SeqCst);
+            }
             unsafe {
                 SetTimer(hwnd, TIMER_TRAILING_CHECK, 200, None);
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
         }
         WM_WTSSESSION_CHANGE => {
-            if wparam == WTS_SESSION_UNLOCK && !IS_APPLYING.load(Ordering::SeqCst) {
-                log_info!("[Event] Session unlock event");
-                trigger_immediate_color_update(true, "WTS_SESSION_UNLOCK");
+            if wparam == WTS_SESSION_UNLOCK {
+                PENDING_REFRESH.store(true, Ordering::SeqCst);
+                unsafe { SetTimer(hwnd, TIMER_TRAILING_CHECK, 200, None); }
             }
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
         WM_TIMER => {
-            if wparam == TIMER_TRAILING_CHECK {
-                unsafe {
-                    KillTimer(hwnd, TIMER_TRAILING_CHECK);
+            if wparam == TIMER_STOP_CHECK {
+                let signal = STOP_SIGNAL.load(Ordering::SeqCst) as HANDLE;
+                if !signal.is_null() && unsafe { WaitForSingleObject(signal, 0) } == WAIT_OBJECT_0 {
+                    RUNNING.store(false, Ordering::SeqCst);
+                    unsafe { PostQuitMessage(0); }
                 }
-                if !IS_APPLYING.load(Ordering::SeqCst) {
-                    trigger_immediate_color_update(false, "TRAILING_CHECK");
-                }
+                return 0;
+            }
+            if wparam == TIMER_TRAILING_CHECK && !IS_APPLYING.load(Ordering::SeqCst) {
+                unsafe { KillTimer(hwnd, TIMER_TRAILING_CHECK); }
+                sync_theme(PENDING_REFRESH.swap(false, Ordering::SeqCst), "Windows");
             }
             0
         }
@@ -390,13 +410,12 @@ unsafe extern "system" fn wndproc(
         WM_ENDSESSION => {
             if wparam != 0 {
                 RUNNING.store(false, Ordering::SeqCst);
-                cleanup_on_exit();
+                unsafe { PostQuitMessage(0); }
             }
             0
         }
         WM_CLOSE | WM_DESTROY => {
             RUNNING.store(false, Ordering::SeqCst);
-            cleanup_on_exit();
             unsafe {
                 KillTimer(hwnd, TIMER_TRAILING_CHECK);
                 PostQuitMessage(0);
@@ -407,9 +426,9 @@ unsafe extern "system" fn wndproc(
     }
 }
 
-fn trigger_immediate_color_update(force: bool, source: &str) {
-    // Atomic check to prevent re-entrant execution
-    if IS_APPLYING.swap(true, Ordering::SeqCst) {
+fn sync_theme(force: bool, source: &str) {
+    let _operation = THEME_OPERATION.lock().unwrap();
+    if !RUNNING.load(Ordering::SeqCst) || IS_APPLYING.swap(true, Ordering::SeqCst) {
         return;
     }
 
@@ -422,47 +441,65 @@ fn trigger_immediate_color_update(force: bool, source: &str) {
     };
     let win_ver = detect_windows_version();
 
-    let current_accent = match &config.custom_accent_hex {
-        Some(hex) => Rgb::from_hex(hex).unwrap_or_else(get_current_system_accent),
-        None => get_current_system_accent(),
+    let theme = Theme::read(config.custom_accent_hex.as_deref());
+    let previous = LAST_THEME.lock().unwrap().replace(theme);
+    if needs_refresh(previous, theme, force) {
+        log_info!("[Listener] {} theme: {:?}", source, theme);
+        if theme.high_contrast {
+            // Windows owns the high-contrast palette; don't write saved normal colors into it.
+            crate::win32_theme::suspend_for_high_contrast();
+        } else if previous.is_some_and(|old| old.apps_dark != theme.apps_dark || old.high_contrast) {
+            crate::win32_theme::invalidate_bitmap_cache();
+        }
+        apply_all_in_memory(&config, win_ver, theme);
+    }
+    if theme.high_contrast {
+        if restore_session_svg() && config.restart_explorer {
+            restart_explorer();
+        }
+    } else if config.colorize_e11_svg && win_ver >= WindowsVersion::Win11 {
+        apply_e11_if_needed(&config, theme);
+    }
+    IS_APPLYING.store(false, Ordering::SeqCst);
+}
+
+fn needs_refresh(previous: Option<Theme>, current: Theme, force: bool) -> bool {
+    force || previous != Some(current)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LIGHT: Theme = Theme {
+        apps_dark: false, system_dark: false, high_contrast: false,
+        light: Rgb::new(0, 120, 212), dark: Rgb::new(76, 194, 255),
     };
 
-    let should_apply = {
-        let mut last_guard = LAST_ACCENT.lock().unwrap();
-        let mut last_time_guard = LAST_APPLIED_TIME.lock().unwrap();
-        let now = Instant::now();
-
-        let accent_changed = *last_guard != Some(current_accent);
-        let time_since_last = last_time_guard
-            .map(|t| now.duration_since(t).as_millis())
-            .unwrap_or(u128::MAX);
-
-        // Apply if accent color actually changed, or if forced (WM_THEMECHANGED) and not repeated within 1000ms
-        if accent_changed || (force && time_since_last > 1000) {
-            *last_guard = Some(current_accent);
-            *last_time_guard = Some(now);
-            true
-        } else {
-            false
-        }
-    }; // ALL MUTEXES ARE DROPPED HERE! NO LOCKS HELD DURING APPLICATION!
-
-    if should_apply {
-        log_info!(
-            "[Listener] Theme switch detected ({})! Applying colors immediately (Accent: {})...",
-            source,
-            current_accent.to_hex()
-        );
-
-        // 1. In-memory Win32 theme & syscolors
-        apply_all_in_memory(&config, win_ver, current_accent);
-        log_info!("[Win32] Applied system and theme colors in memory.");
-
-        // 2. Windows 11 SVG glyphs
-        if config.colorize_e11_svg && win_ver >= WindowsVersion::Win11 {
-            apply_e11_if_needed(&config, current_accent);
+    #[test]
+    fn switches_without_accent_change() {
+        for next in [
+            Theme { apps_dark: true, ..LIGHT },
+            Theme { system_dark: true, ..LIGHT },
+            Theme { high_contrast: true, ..LIGHT },
+        ] {
+            assert!(needs_refresh(Some(LIGHT), next, false));
+            assert!(needs_refresh(Some(next), LIGHT, false));
+            assert_eq!(LIGHT.palette(), next.palette());
         }
     }
 
-    IS_APPLYING.store(false, Ordering::SeqCst);
+    #[test]
+    fn unchanged_theme_only_refreshes_on_reload() {
+        assert!(needs_refresh(None, LIGHT, false));
+        assert!(!needs_refresh(Some(LIGHT), LIGHT, false));
+        assert!(needs_refresh(Some(LIGHT), LIGHT, true));
+    }
+
+    #[test]
+    fn dark_accent_alone_changes_svg_palette() {
+        let next = Theme { dark: Rgb::new(42, 42, 42), ..LIGHT };
+        assert_ne!(LIGHT.palette(), next.palette());
+        assert!(needs_refresh(Some(LIGHT), next, false));
+    }
 }

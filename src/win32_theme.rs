@@ -5,7 +5,7 @@ use windows_sys::Win32::Graphics::Gdi::{
     GetBitmapBits, GetObjectW, GetSysColor, SetBitmapBits, SetSysColors, BITMAP, COLOR_ACTIVECAPTION,
     COLOR_GRADIENTACTIVECAPTION, COLOR_HIGHLIGHT, COLOR_HOTLIGHT, COLOR_MENUHILIGHT, HBITMAP,
 };
-use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, GetModuleHandleW};
 use windows_sys::Win32::UI::Controls::{CloseThemeData, GetThemeBitmap, OpenThemeData, HTHEME};
 
 use crate::color::{encode_wide, Rgb};
@@ -60,11 +60,14 @@ const SYS_ELEMENTS: [u32; 5] = [
     COLOR_MENUHILIGHT as u32,
 ];
 
+type Colors = [u32; SYS_ELEMENTS.len()];
+static SYSTEM_COLORS: Mutex<Option<(Colors, Colors)>> = Mutex::new(None);
+
 pub fn modify_sys_colors(accent_h: f64) {
     let mut new_colors = [0u32; SYS_ELEMENTS.len()];
 
-    for (i, &el) in SYS_ELEMENTS.iter().enumerate() {
-        let current = unsafe { GetSysColor(el as i32) };
+    let current_colors = SYS_ELEMENTS.map(|el| unsafe { GetSysColor(el as i32) });
+    for (i, current) in current_colors.into_iter().enumerate() {
         let rgb = Rgb::from_colorref(current);
         let mut hsv = rgb.to_hsv();
         hsv.h = accent_h;
@@ -72,41 +75,78 @@ pub fn modify_sys_colors(accent_h: f64) {
         new_colors[i] = recolored.to_colorref();
     }
 
-    unsafe {
-        SetSysColors(
+    let mut saved = SYSTEM_COLORS.lock().unwrap();
+    let original = original_colors(*saved, current_colors);
+    *saved = Some((original, new_colors));
+    drop(saved);
+    if current_colors != new_colors {
+        unsafe { SetSysColors(
             SYS_ELEMENTS.len() as i32,
             SYS_ELEMENTS.as_ptr() as *const i32,
             new_colors.as_ptr(),
-        );
+        ); }
     }
 }
 
-pub fn restore_sys_colors() {
-    let default_colors: [u32; 5] = [
-        Rgb::new(153, 180, 209).to_colorref(), // COLOR_ACTIVECAPTION
-        Rgb::new(185, 209, 234).to_colorref(), // COLOR_GRADIENTACTIVECAPTION
-        Rgb::new(0, 120, 215).to_colorref(),   // COLOR_HIGHLIGHT (Windows Default Blue #0078D7)
-        Rgb::new(0, 102, 204).to_colorref(),   // COLOR_HOTLIGHT
-        Rgb::new(0, 120, 215).to_colorref(),   // COLOR_MENUHILIGHT
-    ];
+// Keep changes made by Windows while the daemon was running.
+fn original_colors(saved: Option<(Colors, Colors)>, current: Colors) -> Colors {
+    let Some((original, applied)) = saved else { return current };
+    std::array::from_fn(|i| if current[i] == applied[i] { original[i] } else { current[i] })
+}
 
-    unsafe {
-        SetSysColors(
-            SYS_ELEMENTS.len() as i32,
-            SYS_ELEMENTS.as_ptr() as *const i32,
-            default_colors.as_ptr(),
-        );
+// A separate "revert" process cannot access the daemon's in-memory snapshot.
+pub fn revert_user_colors() {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
+    if crate::theme::high_contrast() {
+        return;
     }
+    let names = ["ActiveTitle", "GradientActiveTitle", "Hilight", "HotTrackingColor", "MenuHilight"];
+    let mut colors = SYS_ELEMENTS.map(|el| unsafe { GetSysColor(el as i32) });
+    for (color, name) in colors.iter_mut().zip(names) {
+        let mut data = [0u16; 32];
+        let mut size = size_of_val(&data) as u32;
+        let status = unsafe {
+            RegGetValueW(HKEY_CURRENT_USER, encode_wide(r"Control Panel\Colors").as_ptr(),
+                encode_wide(name).as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(),
+                data.as_mut_ptr().cast(), &mut size)
+        };
+        if status == 0 {
+            let value = String::from_utf16_lossy(&data);
+            let mut values = value.trim_end_matches('\0').split_whitespace().map(str::parse::<u8>);
+            if let (Some(Ok(r)), Some(Ok(g)), Some(Ok(b)), None) =
+                (values.next(), values.next(), values.next(), values.next()) {
+                *color = Rgb::new(r, g, b).to_colorref();
+            }
+        }
+    }
+    unsafe { SetSysColors(SYS_ELEMENTS.len() as i32, SYS_ELEMENTS.as_ptr().cast(), colors.as_ptr()); }
+}
 
-    // Reset uxtheme controls (buttons, progress bars, menus) back to default Windows blue hue (207.0 deg)
-    // and restore default factory selection behavior for explorer and desktop
-    let win_ver = crate::system::detect_windows_version();
-    modify_styles(207.0, win_ver, true, true, false, false);
+pub fn suspend_for_high_contrast() {
+    *SYSTEM_COLORS.lock().unwrap() = None;
+    // Restores only bitmaps that still match the handles we had modified.
+    restore_cached_bitmaps();
+}
+
+pub fn restore_sys_colors() {
+    if crate::theme::high_contrast() {
+        suspend_for_high_contrast();
+        return;
+    }
+    let saved = SYSTEM_COLORS.lock().unwrap().take();
+    if saved.is_some() {
+        let current = SYS_ELEMENTS.map(|el| unsafe { GetSysColor(el as i32) });
+        let original = original_colors(saved, current);
+        unsafe {
+            SetSysColors(SYS_ELEMENTS.len() as i32, SYS_ELEMENTS.as_ptr().cast(), original.as_ptr());
+        }
+    }
+    restore_cached_bitmaps();
 }
 
 fn set_preferred_app_mode(mode: i32) {
     unsafe {
-        let uxtheme = LoadLibraryW(encode_wide("uxtheme.dll").as_ptr());
+        let uxtheme = GetModuleHandleW(encode_wide("uxtheme.dll").as_ptr());
         if !uxtheme.is_null()
             && let Some(proc) = GetProcAddress(uxtheme, 135 as *const u8) {
                 let func: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(proc);
@@ -117,7 +157,7 @@ fn set_preferred_app_mode(mode: i32) {
 
 fn flush_menu_themes() {
     unsafe {
-        let uxtheme = LoadLibraryW(encode_wide("uxtheme.dll").as_ptr());
+        let uxtheme = GetModuleHandleW(encode_wide("uxtheme.dll").as_ptr());
         if !uxtheme.is_null()
             && let Some(proc) = GetProcAddress(uxtheme, 136 as *const u8) {
                 let func: unsafe extern "system" fn() -> i32 = std::mem::transmute(proc);
@@ -132,9 +172,13 @@ fn init_dark_mode() {
 }
 
 type BitmapKey = (String, i32, i32, i32);
-type PristineBitmapMap = HashMap<BitmapKey, Vec<u8>>;
+type PristineBitmapMap = HashMap<BitmapKey, (usize, Vec<u8>)>;
 
 static PRISTINE_THEME_BITMAPS: Mutex<Option<PristineBitmapMap>> = Mutex::new(None);
+
+pub fn invalidate_bitmap_cache() {
+    *PRISTINE_THEME_BITMAPS.lock().unwrap() = None;
+}
 
 fn capture_and_save_pristine(
     class_name: &str,
@@ -146,7 +190,7 @@ fn capture_and_save_pristine(
     let key = (class_name.to_string(), part_id, state_id, prop_id);
     let mut guard = PRISTINE_THEME_BITMAPS.lock().unwrap();
     let map = guard.get_or_insert_with(HashMap::new);
-    if map.contains_key(&key) {
+    if map.get(&key).is_some_and(|(handle, _)| *handle == hbm as usize) {
         return;
     }
 
@@ -163,8 +207,8 @@ fn capture_and_save_pristine(
         {
             let size = (bm.bmWidth * bm.bmHeight * 4) as usize;
             let mut orig = vec![0u8; size];
-            if GetBitmapBits(hbm, size as i32, orig.as_mut_ptr() as *mut _) != 0 {
-                map.insert(key, orig);
+            if GetBitmapBits(hbm, size as i32, orig.as_mut_ptr() as *mut _) == size as i32 {
+                map.insert(key, (hbm as usize, orig));
             }
         }
     }
@@ -187,37 +231,6 @@ impl ThemeSession {
                 class_name: class_name.to_string(),
             })
         }
-    }
-
-    fn restore_pristine(&self, part_id: i32, state_id: i32, prop_id: i32) -> bool {
-        let guard = PRISTINE_THEME_BITMAPS.lock().unwrap();
-        if let Some(map) = guard.as_ref()
-            && let Some(pristine_bits) =
-                map.get(&(self.class_name.clone(), part_id, state_id, prop_id))
-        {
-            let mut hbm: HBITMAP = std::ptr::null_mut();
-            let hr = unsafe {
-                GetThemeBitmap(
-                    self.theme,
-                    part_id,
-                    state_id,
-                    prop_id,
-                    GBF_DIRECT,
-                    &mut hbm,
-                )
-            };
-            if hr == 0 && !hbm.is_null() {
-                unsafe {
-                    SetBitmapBits(
-                        hbm,
-                        pristine_bits.len() as u32,
-                        pristine_bits.as_ptr() as *const _,
-                    );
-                }
-                return true;
-            }
-        }
-        false
     }
 
     fn modify_style(&self, part_id: i32, state_id: i32, prop_id: i32, accent_h: f64) -> bool {
@@ -505,6 +518,7 @@ fn set_class_dividers(cls: &str, divider_val: u8) {
                 GetThemeBitmap(t.theme, 1, s, TMT_DIBDATA, GBF_DIRECT, &mut hbm)
             };
             if hr == 0 && !hbm.is_null() {
+                capture_and_save_pristine(cls, 1, s, TMT_DIBDATA, hbm);
                 unsafe {
                     let mut bm: BITMAP = std::mem::zeroed();
                     if GetObjectW(
@@ -536,21 +550,14 @@ fn set_class_dividers(cls: &str, divider_val: u8) {
     }
 }
 
-fn restore_header_dividers() {
-    // 1. Force Light mode to access and restore Light theme headers to default #E5E5E5
-    set_preferred_app_mode(3); // ForceLight
-    set_class_dividers("ItemsView::Header", 0xE5);
-    set_class_dividers("Header", 0xE5);
-
-    // 2. Force Dark mode to access and restore Dark theme headers to default #636363
-    set_preferred_app_mode(2); // ForceDark
-    set_class_dividers("DarkMode_ItemsView::Header", 0x63);
-    set_class_dividers("DarkMode_Header", 0x63);
-    set_class_dividers("ItemsView::Header", 0x63);
-    set_class_dividers("Header", 0x63);
-
-    // 3. Return to AllowDark (1) for standard dark mode operation
-    set_preferred_app_mode(1); // AllowDark
+fn restore_header_dividers(apps_dark: bool) {
+    if apps_dark {
+        set_class_dividers("DarkMode_ItemsView::Header", 0x63);
+        set_class_dividers("DarkMode_Header", 0x63);
+    }
+    let divider = if apps_dark { 0x63 } else { 0xE5 };
+    set_class_dividers("ItemsView::Header", divider);
+    set_class_dividers("Header", divider);
 }
 
 fn iterate_light_pargb_bitmap(hbm: HBITMAP, base_accent: Rgb, radius: f32) -> bool {
@@ -706,9 +713,25 @@ pub fn modify_styles(
     colorize_progress_bar: bool,
     colorize_explorer_selection: bool,
     colorize_desktop_selection: bool,
+    apps_dark: bool,
 ) {
     init_dark_mode();
-    restore_header_dividers();
+    if colorize_menus {
+        modify_controls(accent_h, win_ver);
+    }
+    if colorize_desktop_selection {
+        recolor_desktop_listview(accent_h);
+    }
+    if colorize_progress_bar {
+        modify_progress(accent_h);
+    }
+    if colorize_explorer_selection {
+        modify_explorer(accent_h, apps_dark);
+        restore_header_dividers(apps_dark);
+    }
+}
+
+fn modify_controls(accent_h: f64, win_ver: WindowsVersion) {
 
     if let Some(t) = ThemeSession::new(VSCLASS_BUTTON) {
         t.modify_style_rounded(BP_PUSHBUTTON, 0, TMT_DIBDATA, accent_h, 8.0);
@@ -792,54 +815,6 @@ pub fn modify_styles(
             }
         }
     }
-
-    let base_accent = crate::color::Hsv {
-        h: accent_h,
-        s: 1.0,
-        v: 0.83,
-    }
-    .to_rgb();
-
-    if colorize_explorer_selection {
-        // 1. Recolor Explorer selection & focus controls under ForceLight (Light Mode)
-        set_preferred_app_mode(3); // ForceLight
-        recolor_light_explorer_classes(base_accent);
-
-        // 2. Recolor Explorer selection & focus controls under ForceDark (Dark Mode)
-        set_preferred_app_mode(2); // ForceDark
-        recolor_explorer_classes(accent_h);
-
-        let dark_classes = [
-            "DarkMode_Explorer::ListView",
-            "DarkMode_ItemsView::ListView",
-            "DarkMode::ListView",
-            "DarkMode_Explorer::TreeView",
-            "DarkMode::TreeView",
-        ];
-
-        for cls in dark_classes {
-            if let Some(t) = ThemeSession::new(cls) {
-                for i in 1..=16 {
-                    for j in 1..=16 {
-                        let tint_fill = i == 1 || i == 6;
-                        let radius = if tint_fill { 8.0 } else { 0.0 };
-                        t.modify_style_ext(i, j, TMT_DIBDATA, accent_h, tint_fill, radius);
-                    }
-                }
-                for i in 8..=9 {
-                    for j in 1..=7 {
-                        for k in 1..=7 {
-                            t.modify_style(i, j, k, accent_h);
-                        }
-                    }
-                }
-            }
-        }
-    } else {
-        restore_explorer_selection_classes();
-    }
-
-    set_preferred_app_mode(1); // AllowDark
 
     if let Some(t) = ThemeSession::new("BB::Toolbar") {
         for i in 1..=4 {
@@ -932,12 +907,6 @@ pub fn modify_styles(
         t.modify_style(6, 1, TMT_DIBDATA, accent_h);
     }
 
-    if colorize_desktop_selection {
-        recolor_desktop_listview(accent_h);
-    } else {
-        restore_desktop_listview();
-    }
-
     if let Some(t) = ThemeSession::new("TreeView") {
         for i in 0..=10 {
             for j in 0..=10 {
@@ -1003,8 +972,7 @@ pub fn modify_styles(
         }
     }
 
-    if colorize_menus
-        && let Some(t) = ThemeSession::new("Menu") {
+    if let Some(t) = ThemeSession::new("Menu") {
             t.modify_style_rounded(14, 0, TMT_DIBDATA, accent_h, 8.0);
             t.modify_style_rounded(13, 0, TMT_DIBDATA, accent_h, 8.0);
             t.modify_style_rounded(14, 1, TMT_DIBDATA, accent_h, 8.0);
@@ -1022,23 +990,6 @@ pub fn modify_styles(
                 }
             }
         }
-
-    if colorize_progress_bar {
-        if let Some(t) = ThemeSession::new("Progress") {
-            t.modify_style(5, 4, TMT_DIBDATA, accent_h);
-            for i in 3..=10 {
-                t.modify_style(i, 1, TMT_DIBDATA, accent_h);
-            }
-        }
-        if let Some(t) = ThemeSession::new("Indeterminate::Progress") {
-            for i in 3..=10 {
-                t.modify_style(i, 1, TMT_DIBDATA, accent_h);
-            }
-        }
-        if let Some(t) = ThemeSession::new("AB::AddressBand") {
-            t.modify_style(1, 1, TMT_DIBDATA, accent_h);
-        }
-    }
 
     // Legacy components
     if let Some(t) = ThemeSession::new("Communications::Rebar") {
@@ -1082,7 +1033,59 @@ pub fn modify_styles(
         }
     }
 
-    restore_header_dividers();
+}
+
+fn modify_progress(accent_h: f64) {
+    if let Some(t) = ThemeSession::new("Progress") {
+        t.modify_style(5, 4, TMT_DIBDATA, accent_h);
+        for i in 3..=10 {
+            t.modify_style(i, 1, TMT_DIBDATA, accent_h);
+        }
+    }
+    if let Some(t) = ThemeSession::new("Indeterminate::Progress") {
+        for i in 3..=10 {
+            t.modify_style(i, 1, TMT_DIBDATA, accent_h);
+        }
+    }
+    if let Some(t) = ThemeSession::new("AB::AddressBand") {
+        t.modify_style(1, 1, TMT_DIBDATA, accent_h);
+    }
+}
+
+fn modify_explorer(accent_h: f64, apps_dark: bool) {
+    if !apps_dark {
+        let base_accent = crate::color::Hsv { h: accent_h, s: 1.0, v: 0.83 }.to_rgb();
+        recolor_light_explorer_classes(base_accent);
+        return;
+    }
+    recolor_explorer_classes(accent_h);
+
+    let dark_classes = [
+        "DarkMode_Explorer::ListView",
+        "DarkMode_ItemsView::ListView",
+        "DarkMode::ListView",
+        "DarkMode_Explorer::TreeView",
+        "DarkMode::TreeView",
+    ];
+
+    for cls in dark_classes {
+        if let Some(t) = ThemeSession::new(cls) {
+            for i in 1..=16 {
+                for j in 1..=16 {
+                    let tint_fill = i == 1 || i == 6;
+                    let radius = if tint_fill { 8.0 } else { 0.0 };
+                    t.modify_style_ext(i, j, TMT_DIBDATA, accent_h, tint_fill, radius);
+                }
+            }
+            for i in 8..=9 {
+                for j in 1..=7 {
+                    for k in 1..=7 {
+                        t.modify_style(i, j, k, accent_h);
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn recolor_desktop_listview(accent_h: f64) {
@@ -1151,121 +1154,16 @@ fn recolor_desktop_listview(accent_h: f64) {
     }
 }
 
-fn restore_desktop_listview() {
-    if let Some(t) = ThemeSession::new("Desktop::ListView") {
-        for j in 0..=9 {
-            t.restore_pristine(1, j, TMT_DIBDATA);
-        }
-    }
-}
-
-fn restore_explorer_selection_classes() {
-    set_preferred_app_mode(3); // ForceLight
-    if let Some(t) = ThemeSession::new("Explorer::TreeView") {
-        for i in 1..=6 {
-            for j in 1..=16 {
-                t.restore_pristine(i, j, TMT_DIBDATA);
-            }
-        }
-    }
-
-    if let Some(t) = ThemeSession::new("Explorer::ListView") {
-        for i in [1, 6] {
-            for j in 1..=16 {
-                t.restore_pristine(i, j, TMT_DIBDATA);
-            }
-        }
-    }
-
-    if let Some(t) = ThemeSession::new("ItemsView") {
-        for i in [1, 3, 6] {
-            for j in 0..=16 {
-                t.restore_pristine(i, j, TMT_DIBDATA);
-            }
-        }
-    }
-
-    if let Some(t) = ThemeSession::new("ItemsView::ListView") {
-        for i in [1, 6] {
-            for j in 1..=16 {
-                t.restore_pristine(i, j, TMT_DIBDATA);
-            }
-        }
-    }
-
-    set_preferred_app_mode(2); // ForceDark
-    if let Some(t) = ThemeSession::new("Explorer::TreeView") {
-        for i in 1..=6 {
-            for j in 1..=16 {
-                t.restore_pristine(i, j, TMT_DIBDATA);
-            }
-        }
-        for j in 1..=7 {
-            for k in 1..=7 {
-                t.restore_pristine(4, j, k);
-            }
-        }
-    }
-
-    if let Some(t) = ThemeSession::new("Explorer::ListView") {
-        for i in 1..=10 {
-            for j in 1..=16 {
-                t.restore_pristine(i, j, TMT_DIBDATA);
-            }
-        }
-        for i in 8..=9 {
-            for j in 1..=7 {
-                for k in 1..=7 {
-                    t.restore_pristine(i, j, k);
-                }
-            }
-        }
-    }
-
-    if let Some(t) = ThemeSession::new("ItemsView") {
-        for i in 1..=10 {
-            for j in 0..=16 {
-                t.restore_pristine(i, j, TMT_DIBDATA);
-            }
-        }
-    }
-
-    if let Some(t) = ThemeSession::new("ItemsView::ListView") {
-        for i in 1..=16 {
-            for j in 1..=16 {
-                t.restore_pristine(i, j, TMT_DIBDATA);
-            }
-        }
-        for i in 8..=9 {
-            for j in 1..=7 {
-                for k in 1..=7 {
-                    t.restore_pristine(i, j, k);
-                }
-            }
-        }
-    }
-
-    let dark_classes = [
-        "DarkMode_Explorer::ListView",
-        "DarkMode_ItemsView::ListView",
-        "DarkMode::ListView",
-        "DarkMode_Explorer::TreeView",
-        "DarkMode::TreeView",
-    ];
-
-    for cls in dark_classes {
-        if let Some(t) = ThemeSession::new(cls) {
-            for i in 1..=16 {
-                for j in 1..=16 {
-                    t.restore_pristine(i, j, TMT_DIBDATA);
-                }
-            }
-            for i in 8..=9 {
-                for j in 1..=7 {
-                    for k in 1..=7 {
-                        t.restore_pristine(i, j, k);
-                    }
-                }
+fn restore_cached_bitmaps() {
+    let Some(cache) = PRISTINE_THEME_BITMAPS.lock().unwrap().take() else { return };
+    for ((class, part, state, prop), (handle, bits)) in cache {
+        let Some(session) = ThemeSession::new(&class) else { continue };
+        let mut bitmap = std::ptr::null_mut();
+        unsafe {
+            if GetThemeBitmap(session.theme, part, state, prop, GBF_DIRECT, &mut bitmap) == 0
+                && bitmap as usize == handle
+            {
+                SetBitmapBits(bitmap, bits.len() as u32, bits.as_ptr().cast());
             }
         }
     }
@@ -1276,6 +1174,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn preserve_windows_palette_changes_on_exit() {
+        let saved = Some(([1; 5], [2; 5]));
+        assert_eq!(original_colors(saved, [2, 3, 2, 4, 2]), [1, 3, 1, 4, 1]);
+    }
+
+    #[test]
+    #[ignore = "modifies live desktop theme bitmaps"]
     fn test_inspect_desktop_theme_bitmaps() {
         recolor_desktop_listview(22.0);
 

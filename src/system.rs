@@ -1,17 +1,17 @@
 use std::env;
 use std::os::windows::process::CommandExt;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, SYSTEMTIME,
+    CloseHandle, GetLastError, HWND, WAIT_OBJECT_0, WAIT_TIMEOUT, ERROR_ALREADY_EXISTS, HANDLE, SYSTEMTIME,
 };
 use windows_sys::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::Threading::{
-    CreateMutexW, GetCurrentProcess, OpenProcessToken,
+    CreateMutexW, GetCurrentProcess, GetExitCodeProcess, OpenProcessToken, WaitForSingleObject,
 };
-use windows_sys::Win32::UI::Shell::{ShellExecuteW, SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
+use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SHELLEXECUTEINFOW, SEE_MASK_NOCLOSEPROCESS, SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     SendMessageTimeoutW, SW_HIDE,
 };
@@ -95,60 +95,83 @@ pub fn is_elevated() -> bool {
     }
 }
 
-pub fn run_elevated_self(args: &[&str]) -> bool {
-    if let Ok(exe_path) = env::current_exe() {
-        let exe_str = exe_path.to_string_lossy().to_string();
-        let args_joined = args
-            .iter()
-            .map(|a| {
-                if a.contains(' ') {
-                    format!("\"{}\"", a)
-                } else {
-                    a.to_string()
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(" ");
-
-        let verb = encode_wide("runas");
-        let file = encode_wide(&exe_str);
-        let params = encode_wide(&args_joined);
-
-        unsafe {
-            let res = ShellExecuteW(
-                std::ptr::null_mut(),
-                verb.as_ptr(),
-                file.as_ptr(),
-                params.as_ptr(),
-                std::ptr::null(),
-                SW_HIDE,
-            );
-            return (res as usize) > 32;
-        }
+/// Returns None if the long-lived worker is still running at the observation
+/// deadline. A finite mutation returns its actual exit code.
+pub(crate) fn launch_worker(argument: &str, observe_ms: u32) -> std::io::Result<Option<u32>> {
+    use std::os::windows::ffi::OsStrExt;
+    let exe = env::current_exe()?;
+    let exe: Vec<u16> = exe.as_os_str().encode_wide().chain([0]).collect();
+    let argument = encode_wide(argument);
+    let verb = encode_wide("runas");
+    let mut request: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    request.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
+    request.fMask = SEE_MASK_NOCLOSEPROCESS;
+    request.lpVerb = verb.as_ptr();
+    request.lpFile = exe.as_ptr();
+    request.lpParameters = argument.as_ptr();
+    request.nShow = SW_HIDE;
+    request.hwnd = std::ptr::null_mut::<std::ffi::c_void>() as HWND;
+    if unsafe { ShellExecuteExW(&mut request) } == 0 {
+        return Err(std::io::Error::last_os_error());
     }
-    false
+    if request.hProcess.is_null() {
+        return Err(std::io::Error::other("Windows did not return a worker process handle"));
+    }
+    let result = match unsafe { WaitForSingleObject(request.hProcess, observe_ms) } {
+        WAIT_OBJECT_0 => {
+            let mut exit = 0;
+            if unsafe { GetExitCodeProcess(request.hProcess, &mut exit) } != 0 { Ok(Some(exit)) }
+            else { Err(std::io::Error::last_os_error()) }
+        }
+        WAIT_TIMEOUT => Ok(None),
+        _ => Err(std::io::Error::last_os_error()),
+    };
+    unsafe { CloseHandle(request.hProcess) };
+    result
 }
 
-pub fn acquire_single_instance(name: &str) -> Option<HANDLE> {
-    unsafe {
+struct InstanceLock(HANDLE);
+
+impl InstanceLock {
+    fn acquire(name: &str) -> std::io::Result<Self> {
         let wide_name = encode_wide(name);
-        let mutex = CreateMutexW(std::ptr::null(), 1, wide_name.as_ptr());
-        if mutex.is_null() || GetLastError() == ERROR_ALREADY_EXISTS {
-            if !mutex.is_null() {
-                CloseHandle(mutex);
-            }
-            return None;
+        let handle = unsafe { CreateMutexW(std::ptr::null(), 0, wide_name.as_ptr()) };
+        let status = unsafe { GetLastError() };
+        if handle.is_null() {
+            return Err(std::io::Error::from_raw_os_error(status as i32));
         }
-        Some(mutex)
+        let lock = Self(handle);
+        if status == ERROR_ALREADY_EXISTS {
+            return Err(std::io::Error::new(std::io::ErrorKind::WouldBlock, "another instance is active"));
+        }
+        Ok(lock)
     }
 }
 
-pub fn release_single_instance(mutex: HANDLE) {
-    unsafe {
-        if !mutex.is_null() {
-            windows_sys::Win32::System::Threading::ReleaseMutex(mutex);
-            CloseHandle(mutex);
-        }
+impl Drop for InstanceLock {
+    fn drop(&mut self) {
+        // The handle's lifetime, not thread ownership, is the exclusion.
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+pub(crate) struct OperationLock {
+    _machine: InstanceLock,
+    _legacy: InstanceLock,
+}
+
+impl OperationLock {
+    pub(crate) fn acquire() -> std::io::Result<Self> {
+        Self::with_name("ACCENTCOLORIZER_ALLINONE_MUTEX")
+    }
+
+    fn with_name(name: &str) -> std::io::Result<Self> {
+        // Explorer resources are machine-wide. Retain the old session name
+        // as well so a daemon from the previous release is detected locally.
+        Ok(Self {
+            _machine: InstanceLock::acquire(&format!(r"Global\{name}"))?,
+            _legacy: InstanceLock::acquire(name)?,
+        })
     }
 }
 
@@ -294,19 +317,28 @@ pub fn get_exe_dir() -> PathBuf {
     PathBuf::from(".")
 }
 
-pub fn setup_autostart_task(flags: &[String]) -> Result<(), String> {
-    let exe_dir = get_exe_dir();
-    let exe_path = env::current_exe().unwrap_or_else(|_| exe_dir.join("AccentColorizer.exe"));
+fn command_result(step: &str, result: std::io::Result<Output>) -> Result<(), String> {
+    let out = result.map_err(|e| format!("{step}: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let detail = if stderr.trim().is_empty() { stdout.trim() } else { stderr.trim() };
+    if detail.is_empty() {
+        Err(format!("{step} ({})", out.status))
+    } else {
+        Err(format!("{step} ({}): {detail}", out.status))
+    }
+}
+
+pub(crate) fn setup_autostart_task(worker_argument: &str) -> Result<(), String> {
+    let exe_path = env::current_exe().map_err(|e| format!("Cannot locate executable: {e}"))?;
+    let exe_dir = exe_path.parent().ok_or("Executable has no parent directory")?;
     let lnk_path = exe_dir.join("AccentColorizer.lnk");
 
-    let flags_str = flags.join(" ");
-
-    // 1. Create Task Scheduler task (Run at logon of any user with 30s delay, highest privileges)
-    let task_run = if flags_str.is_empty() {
-        format!("\"{}\"", exe_path.display())
-    } else {
-        format!("\"{}\" {}", exe_path.display(), flags_str)
-    };
+    // Task Scheduler starts the private worker. The ordinary shortcut opens the GUI.
+    let task_run = format!("\"{}\" {}", exe_path.display(), worker_argument);
 
     let sch_status = Command::new("schtasks.exe")
         .args([
@@ -326,30 +358,15 @@ pub fn setup_autostart_task(flags: &[String]) -> Result<(), String> {
         .creation_flags(CREATE_NO_WINDOW)
         .output();
 
-    match sch_status {
-        Ok(out) if out.status.success() => {
-            log_info!(
-                "[TaskScheduler] Task 'AccentColorizer' created (ONLOGON, 30s delay, HIGHEST privileges)."
-            );
-        }
-        Ok(out) => {
-            let err = String::from_utf8_lossy(&out.stderr);
-            let msg = if err.trim().is_empty() {
-                String::from_utf8_lossy(&out.stdout).to_string()
-            } else {
-                err.to_string()
-            };
-            return Err(format!("schtasks failed: {}", msg.trim()));
-        }
-        Err(e) => return Err(format!("Failed to execute schtasks.exe: {}", e)),
-    }
+    command_result("Could not register the AccentColorizer task", sch_status)?;
 
     // 2. Create shortcut (.lnk) and remove battery/power restrictions from Task Scheduler
     let script = format!(
-        r#"$ws = New-Object -ComObject WScript.Shell;
+        r#"$ErrorActionPreference = 'Stop';
+$ws = New-Object -ComObject WScript.Shell;
 $s = $ws.CreateShortcut('{lnk}');
 $s.TargetPath = '{exe}';
-$s.Arguments = '{args}';
+$s.Arguments = '';
 $s.WorkingDirectory = '{dir}';
 $s.Save();
 try {{
@@ -362,63 +379,129 @@ try {{
     $d.Settings.ExecutionTimeLimit = 'PT0S';
     $null = $ts.GetFolder('\').RegisterTaskDefinition('AccentColorizer', $d, 6, $null, $null, $d.Principal.LogonType);
 }} catch {{
-    Set-ScheduledTask -TaskName 'AccentColorizer' -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0) -ErrorAction SilentlyContinue;
-}}"#,
+    $null = Set-ScheduledTask -TaskName 'AccentColorizer' -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0) -ErrorAction Stop;
+}}
+exit 0;"#,
         lnk = lnk_path.to_string_lossy().replace('\'', "''"),
         exe = exe_path.to_string_lossy().replace('\'', "''"),
-        args = flags_str.replace('\'', "''"),
         dir = exe_dir.to_string_lossy().replace('\'', "''"),
     );
 
-    let ps_res = Command::new("powershell.exe")
+    let result = Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .creation_flags(CREATE_NO_WINDOW)
-        .status();
+        .output();
+    command_result("Task registered but shortcut or power setup failed", result)
+}
 
-    match ps_res {
-        Ok(s) if s.success() => {
-            log_info!("[Shortcut] Created shortcut: {}", lnk_path.display());
-            log_info!("[TaskScheduler] Power settings updated: battery restrictions removed, unlimited runtime.");
+fn remove_shortcut(path: &Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Ok(()) => {
+            log_info!("[Shortcut] Removed shortcut: {}", path.display());
+            Ok(())
         }
-        Ok(s) => {
-            log_err!("[TaskScheduler] PowerShell exited with status: {}", s);
-        }
-        Err(e) => {
-            log_err!("[TaskScheduler] Failed to execute PowerShell: {}", e);
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("Could not remove shortcut {}: {e}", path.display())),
     }
+}
 
-    Ok(())
+fn task_already_missing(out: &Output) -> bool {
+    // schtasks has no distinct exit code for this case. Keep the legacy
+    // English/Russian recognition; unknown diagnoses remain visible errors.
+    [&out.stderr, &out.stdout].iter().any(|bytes| {
+        let message = String::from_utf8_lossy(bytes).to_lowercase();
+        message.contains("cannot find") || message.contains("не удается найти")
+    })
 }
 
 pub fn remove_autostart_task() -> Result<(), String> {
-    let exe_dir = get_exe_dir();
-    let lnk_path = exe_dir.join("AccentColorizer.lnk");
+    let exe_path = env::current_exe().map_err(|e| format!("Cannot locate executable: {e}"))?;
+    let exe_dir = exe_path.parent().ok_or("Executable has no parent directory")?;
+    let shortcut = remove_shortcut(&exe_dir.join("AccentColorizer.lnk"));
 
-    if lnk_path.exists() {
-        let _ = std::fs::remove_file(&lnk_path);
-        log_info!("[Shortcut] Removed shortcut: {}", lnk_path.display());
-    }
-
-    let sch_status = Command::new("schtasks.exe")
+    let result = Command::new("schtasks.exe")
         .args(["/Delete", "/TN", "AccentColorizer", "/F"])
         .creation_flags(CREATE_NO_WINDOW)
         .output();
+    let task = match &result {
+        Ok(out) if !out.status.success() && task_already_missing(out) => Ok(()),
+        _ => command_result("Could not delete the AccentColorizer task", result),
+    };
 
-    match sch_status {
-        Ok(out) if out.status.success() => {
-            log_info!("[TaskScheduler] Task 'AccentColorizer' removed.");
-            Ok(())
+    match (shortcut, task) {
+        (Err(a), Err(b)) => Err(format!("{a}; {b}")),
+        (Err(e), _) | (_, Err(e)) => Err(e),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod autostart_tests {
+    use super::*;
+
+    #[test]
+    fn external_command_failure_is_not_success() {
+        fn run(line: &str) -> std::io::Result<Output> {
+            Command::new("cmd.exe")
+                .args(["/d", "/c"])
+                .raw_arg(line)
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
         }
-        Ok(out) => {
-            let err = String::from_utf8_lossy(&out.stderr);
-            if err.contains("cannot find") || err.contains("не удается найти") {
-                log_info!("[TaskScheduler] Task 'AccentColorizer' was not registered.");
-                Ok(())
-            } else {
-                Err(format!("schtasks delete failed: {}", err.trim()))
-            }
+        assert!(command_result("setup", run("exit /b 0")).is_ok());
+        let message = command_result("setup", run("echo simulated failure & exit /b 7")).unwrap_err();
+        assert!(message.contains("setup") && message.contains("simulated failure"), "{message}");
+        assert!(command_result("setup", run("exit /b 7")).is_err());
+        assert!(command_result("setup", Err(std::io::ErrorKind::NotFound.into())).is_err());
+    }
+
+    #[test]
+    fn shortcut_removal_distinguishes_missing_shortcut_from_failure() {
+        let dir = env::temp_dir().join(format!("accentcolorizer-shortcut-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("AccentColorizer.lnk");
+        assert!(remove_shortcut(&path).is_ok());
+        std::fs::create_dir(&path).unwrap();
+        assert!(remove_shortcut(&path).is_err());
+        assert!(path.is_dir());
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, b"test").unwrap();
+        assert!(remove_shortcut(&path).is_ok());
+        assert!(!path.exists());
+        std::fs::remove_dir(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod instance_tests {
+    use super::*;
+
+    #[test]
+    fn manual_and_background_operations_exclude_each_other() -> std::io::Result<()> {
+        const CHILD_NAME: &str = "ACCENT_TEST_EXISTING_MUTEX";
+        if let Ok(name) = env::var(CHILD_NAME) {
+            assert!(matches!(OperationLock::with_name(&name),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
+            return Ok(());
         }
-        Err(e) => Err(format!("Failed to execute schtasks.exe: {}", e)),
+        let name = format!("ACCENTCOLORIZER_TEST_{}", std::process::id());
+        let legacy = InstanceLock::acquire(&name)?;
+        assert!(matches!(OperationLock::with_name(&name),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
+        drop(legacy);
+
+        let current = OperationLock::with_name(&name)?;
+        assert!(matches!(InstanceLock::acquire(&name),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
+        let output = Command::new(env::current_exe()?)
+            .args(["--exact", "system::instance_tests::manual_and_background_operations_exclude_each_other"])
+            .env(CHILD_NAME, &name)
+            .creation_flags(0x08000000) // CREATE_NO_WINDOW
+            .output()?;
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        drop(current);
+        assert!(OperationLock::with_name(&name).is_ok());
+        Ok(())
     }
 }

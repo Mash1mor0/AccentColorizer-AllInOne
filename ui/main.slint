@@ -1,0 +1,110 @@
+import { AboutSlint, Button, CheckBox, HorizontalBox, LineEdit, Palette, ScrollView, VerticalBox } from "std-widgets.slint";
+
+export component AccentWindow inherits Window {
+    title: "AccentColorizer";
+    preferred-width: 580px;
+    preferred-height: 760px;
+    min-width: 480px;
+    min-height: 465px;
+
+    in-out property <bool> custom-color;
+    in-out property <string> hex-color: "#0078D4";
+    in-out property <bool> menus;
+    in-out property <bool> progress-bars;
+    in-out property <bool> explorer-selection;
+    in-out property <bool> desktop-selection;
+    in-out property <bool> svg-icons;
+    in-out property <bool> restart-explorer;
+    in property <bool> svg-supported;
+    in property <bool> busy;
+    in property <bool> gpu-ready;
+    in property <color> preview-color: #0078D4;
+    in property <string> status: "Готово к настройке";
+    in property <string> adapter: "Проверка Vulkan…";
+    in property <string> version;
+    private property <bool> show-about;
+
+    callback preview-changed();
+    callback save();
+    callback apply();
+    callback revert();
+    callback start-background();
+    callback stop-background();
+    callback enable-autostart();
+    callback disable-autostart();
+
+    ScrollView {
+        VerticalBox {
+            padding: 20px;
+            spacing: 10px;
+            Text { text: "AccentColorizer"; color: Palette.foreground; font-size: 28px; font-weight: 650; }
+            Text { text: root.adapter; color: Palette.foreground; font-size: 12px; wrap: word-wrap; }
+            Text { text: "Акцент"; color: Palette.foreground; font-size: 18px; font-weight: 650; }
+            HorizontalBox {
+                padding: 0px;
+                spacing: 12px;
+                CheckBox {
+                    text: "Свой цвет вместо системного";
+                    checked <=> root.custom-color;
+                    enabled: !root.busy;
+                    toggled => { root.preview-changed(); }
+                }
+                Rectangle {
+                    width: 34px;
+                    height: 26px;
+                    border-radius: 5px;
+                    background: root.preview-color;
+                    accessible-role: image;
+                    accessible-label: "Предпросмотр акцентного цвета";
+                }
+            }
+            LineEdit {
+                text <=> root.hex-color;
+                placeholder-text: "#0078D4";
+                enabled: root.custom-color && !root.busy;
+                edited => { root.preview-changed(); }
+            }
+            Text { text: "Элементы Windows"; color: Palette.foreground; font-size: 18px; font-weight: 650; }
+            CheckBox { text: "Классические меню и элементы управления"; checked <=> root.menus; enabled: !root.busy; }
+            CheckBox { text: "Индикаторы выполнения"; checked <=> root.progress-bars; enabled: !root.busy; }
+            CheckBox { text: "Выделение в Проводнике"; checked <=> root.explorer-selection; enabled: !root.busy; }
+            CheckBox { text: "Выделение на рабочем столе"; checked <=> root.desktop-selection; enabled: !root.busy; }
+            CheckBox { text: "SVG-иконки Проводника (Windows 11)"; checked <=> root.svg-icons; enabled: root.svg-supported && !root.busy; }
+            CheckBox { text: "Перезапускать Проводник после изменения SVG"; checked <=> root.restart-explorer; enabled: !root.busy; }
+            Text {
+                text: "SVG меняет папки SystemApps. Перед перемещением приложения нажмите «Восстановить».";
+                color: Palette.foreground; font-size: 12px; wrap: word-wrap;
+            }
+            HorizontalBox {
+                padding: 0px;
+                Button { text: "Применить"; enabled: !root.busy && root.gpu-ready; clicked => { root.apply(); } }
+                Button { text: "Восстановить"; enabled: !root.busy && root.gpu-ready; clicked => { root.revert(); } }
+                Button { text: "Сохранить"; enabled: !root.busy && root.gpu-ready; clicked => { root.save(); } }
+            }
+            Text { text: "Фоновый режим"; color: Palette.foreground; font-size: 18px; font-weight: 650; }
+            HorizontalBox {
+                padding: 0px;
+                Button { text: "Запустить"; enabled: !root.busy && root.gpu-ready; clicked => { root.start-background(); } }
+                Button { text: "Остановить"; enabled: !root.busy && root.gpu-ready; clicked => { root.stop-background(); } }
+            }
+            HorizontalBox {
+                padding: 0px;
+                Button { text: "Включить / обновить автозапуск"; enabled: !root.busy && root.gpu-ready; clicked => { root.enable-autostart(); } }
+                Button { text: "Отключить автозапуск"; enabled: !root.busy && root.gpu-ready; clicked => { root.disable-autostart(); } }
+            }
+            Text {
+                text: root.status;
+                color: Palette.foreground;
+                wrap: word-wrap;
+                min-height: 32px;
+                accessible-role: text;
+            }
+            HorizontalBox {
+                padding: 0px;
+                Button { text: "О программе"; clicked => { root.show-about = !root.show-about; } }
+                Text { text: root.version; color: Palette.foreground; vertical-alignment: center; }
+            }
+            if root.show-about : AboutSlint { preferred-height: 128px; }
+        }
+    }
+}

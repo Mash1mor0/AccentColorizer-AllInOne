@@ -1,5 +1,5 @@
 use windows_sys::Win32::Graphics::Dwm::DwmGetColorizationColor;
-use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, GetModuleHandleW};
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RegCloseKey, RegOpenKeyExW, RegQueryValueExW, KEY_READ};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,7 +54,7 @@ impl Rgb {
 
     pub fn from_hex(hex: &str) -> Option<Self> {
         let hex = hex.trim().strip_prefix('#').unwrap_or(hex.trim());
-        if hex.len() != 6 {
+        if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
         }
         let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
@@ -136,7 +136,7 @@ type FnGetImmersiveColorFromColorSetEx = unsafe extern "system" fn(u32, u32, boo
 
 fn get_immersive_color(name: &str) -> Option<Rgb> {
     unsafe {
-        let uxtheme = LoadLibraryW(encode_wide("uxtheme.dll").as_ptr());
+        let uxtheme = GetModuleHandleW(encode_wide("uxtheme.dll").as_ptr());
         if uxtheme.is_null() {
             return None;
         }
@@ -243,6 +243,12 @@ pub fn encode_wide(s: &str) -> Vec<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reject_invalid_hex_without_slicing_utf8() {
+        assert_eq!(Rgb::from_hex("1\u{00e9}abc"), None);
+        assert_eq!(Rgb::from_hex("+12233"), None);
+    }
 
     #[test]
     fn test_print_accents() {

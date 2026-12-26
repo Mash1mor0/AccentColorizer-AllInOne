@@ -1,6 +1,6 @@
 # AccentColorizer (Rust) - All-In-One
 
-> High-performance, portable Windows accent colorizer unified into a single lightweight binary. Patches classic Win32 UI themes in-memory and recolors Windows 11 File Explorer SVG icons seamlessly in real time.
+> High-performance, portable Windows accent colorizer with a single Windows executable. Patches classic Win32 UI themes in-memory and recolors Windows 11 File Explorer SVG icons seamlessly in real time.
 
 ---
 
@@ -24,8 +24,8 @@
 
 * **Windows 11 File Explorer SVG Icons (NTFS Junction Architecture)**:
   * Uses non-destructive NTFS Directory Junctions (`mklink /J`) pointing from Windows system folders to a local directory next to the executable.
-  * Untouched factory original SVG packages are safely preserved inside `C:\Windows\SystemApps\...` with full `TrustedInstaller` ownership intact.
-  * System file integrity checks (`sfc /scannow`, `DISM /Online /Cleanup-Image /RestoreHealth`) remain 100% clean and passing.
+  * Original SVG resources remain in `SystemApps`. New installations save the owner and DACL before granting temporary access to the two affected directories.
+  * This still changes how Explorer resolves its SVG resource directories. SFC and DISM compatibility is not guaranteed across builds. Explorer SVG recoloring is off by default. Use **Restore original** to undo an existing SVG patch.
   * Zero code injection into `explorer.exe`, zero API hooking, zero third-party DLL dependencies.
 
 * **8px Continuous Rounded Selection Plates**:
@@ -37,12 +37,12 @@
     * **State 5 (Unfocused Selection)**: 20% fill opacity borderless.
 
 * **Real-Time Dynamic Synchronization**:
-  * Runs as a lightweight, zero-CPU resident background daemon.
+  * Runs as a background process that waits for Windows events.
   * Intercepts Windows messages (`WM_SETTINGCHANGE`, `WM_DWMCOLORIZATIONCOLORCHANGED`, `WM_THEMECHANGED`, `WM_WTSSESSION_CHANGE`) with a built-in debounce timer to immediately re-colorize UI whenever you change your Windows accent color or switch between Light and Dark mode.
 
 * **Single Self-Contained Portable Binary**:
   * Compiled with `#![windows_subsystem = "windows"]` for completely silent execution (no flashing console windows or lingering `conhost.exe`).
-  * Single `.exe` with zero external dependencies (no runtime requirements, no config files needed).
+  * Single `.exe` with a Slint interface; no browser, WebView, or separate UI runtime. A hardware Vulkan driver is required.
   * Automatically requests Administrator privileges only when needed.
 
 ---
@@ -63,96 +63,48 @@
 
 ---
 
-## 🚀 Quick Start & Usage
+## Quick Start
 
-### 1. Default Background Daemon (Zero-Config)
-Simply double-click `AccentColorizer.exe` or run it without arguments. It starts silently in the background, detects your active Windows accent color, applies all enhancements, and listens for future color/theme changes:
+Double-click `AccentColorizer.exe`. This opens the settings window without making system changes or requesting administrator rights. There is no user-facing command line. The Russian interface groups these controls:
 
-```cmd
-AccentColorizer.exe
-```
+| Control | What it does |
+| --- | --- |
+| System color / Custom color | Follow the Windows accent or enter a fixed `#RRGGBB` color with a preview. |
+| Recoloring switches | Control classic menus and controls, progress bars, File Explorer selection, desktop selection, and Windows 11 Explorer SVG icons separately. |
+| Restart Explorer | Restart Explorer after applying or restoring when selected. |
+| **Сохранить настройки** | Save your local profile without changing active colors or the startup task. |
+| **Применить** / **Восстановить исходное** | Apply the selected options once or restore the original resources. Stop background mode first. |
+| Background controls | Start or stop following Windows theme and accent changes. |
+| Autostart controls | Register, update, or remove the Windows Task Scheduler task. To change an existing task's options, use the enable/update button again. |
 
-### 2. One-Click Autostart via Task Scheduler
-To automatically run AccentColorizer at Windows startup for any user without UAC prompts:
+Operations that affect the system request administrator privileges separately. Closing the settings window does not stop background mode. The autostart task starts background mode after sign-in with a 30-second delay and can run on battery. If upgrading from a version with terminal commands, recreate the old task from the new window; old task arguments are no longer accepted.
 
-```cmd
-AccentColorizer.exe autostart
-```
+### Hardware Vulkan only
 
-This single command:
-1. Creates a shortcut (`AccentColorizer.lnk`) in the executable folder.
-2. Registers a Windows Task Scheduler task named `AccentColorizer`:
-   * **Trigger**: At logon of any user (`ONLOGON`).
-   * **Startup Delay**: 30 seconds (`/DELAY 0000:30`), allowing Windows Explorer and desktop shell to initialize smoothly.
-   * **Privileges**: Highest Administrator privileges (`/RL HIGHEST`), preventing UAC popups on boot.
-   * **Power Settings**: Configured to run on laptops even on battery power (`AllowStartIfOnBatteries`) and will not stop if unplugged (`DontStopIfGoingOnBatteries`).
+The window uses Slint's FemtoVG renderer with the wgpu Vulkan backend. It will not switch to DirectX, OpenGL, or software rendering. The selected GPU is shown in the window. If initialization fails, check that the vendor GPU driver is installed and that the current Windows session exposes a hardware Vulkan adapter.
 
-To uninstall and completely remove the autostart task and shortcut:
-```cmd
-AccentColorizer.exe uninstall
-```
+### Restoring Windows resources
 
-### 3. One-Time Manual Apply
-If you do not want a background resident process and only want to apply the colors once and exit:
+Stop background mode, then use the restore button before moving or removing the executable folder. Disable autostart separately if you no longer want it to run at sign-in.
 
-```cmd
-AccentColorizer.exe apply
-```
+New SVG installations save the original owner and DACL in an Administrators/SYSTEM-only machine registry journal before touching SystemApps permissions. Restoration checks the saved directory identities. Legacy installations without a journal use the previous TrustedInstaller fallback; their exact earlier permissions cannot be reconstructed.
 
-### 4. Complete Restoration & Revert
-To undo all colorizations, restore pristine factory SVG icons, re-link TrustedInstaller ownership, and reset system colors:
+Each package's replacement icons are prepared before publication. Publishing uses directory renames, not an atomic switch: after an interruption, the next apply can recover a retained previous set. Do not delete recovery files manually. The background process restores the SVG packages it applied when high contrast is enabled and leaves the Windows high-contrast palette alone.
 
-```cmd
-AccentColorizer.exe revert
-```
-
----
-
-## ⚙️ Command-Line Flags & Customization
-
-You can pass customization flags directly to `autostart`, `apply`, or the background daemon. 
-
-When passed to `autostart`, your chosen flags are automatically saved into both the scheduled task and the created `.lnk` shortcut.
-
-| Flag | Description |
-| :--- | :--- |
-| `--no-progress` | Disable progress bar colorization (keeps default green/system bars) |
-| `--no-win32` | Disable classic Win32 menu, button, and control colorization |
-| `--no-svg` | Disable Windows 11 File Explorer SVG icon patching |
-| `--no-explorer-selection` | Keep factory square blue selection plates in File Explorer |
-| `--no-desktop-selection` | Keep factory square blue selection plates on the Desktop |
-| `--color <#RRGGBB>` | Lock to a fixed custom accent color instead of following Windows personalization (e.g. `--color #0078D4`) |
-| `--restart-explorer` | Automatically restart `explorer.exe` after applying or patching icons |
-| `--no-restart-explorer` | Do not restart `explorer.exe` when reverting |
-| `--foreground`, `-f` | Run daemon attached to the console with live debug logging |
-| `--help`, `-h` | Display help and usage information |
-| `--version`, `-v` | Display version information |
-
-### Customization Examples
-
-```cmd
-# Autostart without progress bars and without desktop selection recoloring:
-AccentColorizer.exe autostart --no-progress --no-desktop-selection
-
-# Apply a custom static orange accent color immediately:
-AccentColorizer.exe apply --color #FF5500
-
-# Run in foreground with console logging for troubleshooting:
-AccentColorizer.exe daemon --foreground
-```
+New junctions and recognized existing junctions are recorded. This allows restoration to identify a broken junction even if its target is missing. An older, unrecorded broken junction is left untouched rather than guessed at.
 
 ---
 
 ## 🛠️ Building from Source
 
 ### Prerequisites
-* Rust toolchain (`cargo` and `rustc`).
+* Rust 1.95 or later with the Windows MSVC toolchain.
 * Windows 11 SDK (standard build environment).
 
 ### Build Command
 ```cmd
 cd AccentColorizer-AllInOne
-cargo build --release
+cargo build --locked --release
 ```
 
 The resulting standalone executable will be generated at:
@@ -166,3 +118,5 @@ This project builds upon ideas and previous implementations by the Windows themi
 * Thanks to **[@krlvm](https://github.com/krlvm)** for the original [AccentColorizer](https://github.com/krlvm/AccentColorizer) and [AccentColorizer-E11](https://github.com/krlvm/AccentColorizer-E11) projects.
 * Thanks to **[@mcdenis](https://github.com/mcdenis)** for the original [AccentApplicator](https://github.com/mcdenis/AccentApplicator).
 * Thanks to **[@rounk-ctrl](https://github.com/rounk-ctrl)** for reviving and updating the codebase.
+
+* The graphical interface uses [Slint](https://slint.dev/) under its [Royalty-Free License](https://slint.dev/legal/royalty-free/). Its attribution is available from the About section in the application.
