@@ -20,7 +20,7 @@
   * Dynamically modifies visual style bitmaps in `uxtheme.dll` memory cache and system color tables (`SetSysColors`).
   * Seamlessly colorizes classic context menus, popup menus, buttons, edit boxes, trackbars, tabs, and common dialog controls.
   * Classic progress bar colorization is enabled by default.
-  * Factory original bitmaps are cached in memory on launch, allowing instant lossless restoration when disabling features or reverting.
+  * Background mode caches original bitmaps in process memory and restores matching handles on clean shutdown. After a one-shot apply, a separate recovery process can restore registry colors but cannot access that bitmap cache.
 
 * **Windows 11 File Explorer SVG Icons (NTFS Junction Architecture)**:
   * Uses non-destructive NTFS Directory Junctions (`mklink /J`) pointing from Windows system folders to a local directory next to the executable.
@@ -65,13 +65,13 @@
 
 ## Quick Start
 
-Double-click `AccentColorizer.exe`. This opens the settings window without making system changes or requesting administrator rights. There is no user-facing command line. The Russian interface groups these controls:
+Double-click `AccentColorizer.exe`. This opens the settings window without making system changes or requesting administrator rights. The emergency command `AccentColorizer.exe --recover` works without launching Slint. The Russian interface groups these controls:
 
 | Control | What it does |
 | --- | --- |
 | System color / Custom color | Follow the Windows accent or enter a fixed `#RRGGBB` color with a preview. |
 | Recoloring switches | Control classic menus and controls, progress bars, File Explorer selection, desktop selection, and Windows 11 Explorer SVG icons separately. |
-| Restart Explorer | Restart Explorer after applying or restoring when selected. |
+| Restart Explorer | Force a restart of the current desktop shell only after manual SVG changes. Close active file operations first. Background mode never restarts Explorer. |
 | **Сохранить настройки** | Save your local profile without changing active colors or the startup task. |
 | **Применить** / **Восстановить исходное** | Apply the selected options once or restore the original resources. Stop background mode first. |
 | Background controls | Start or stop following Windows theme and accent changes. |
@@ -79,7 +79,15 @@ Double-click `AccentColorizer.exe`. This opens the settings window without makin
 
 Operations that affect the system request administrator privileges separately. Closing the settings window does not stop background mode. The autostart task starts background mode after sign-in with a 30-second delay and can run on battery. If upgrading from a version with terminal commands, recreate the old task from the new window; old task arguments are no longer accepted.
 
-### Hardware Vulkan only
+### Diagnostics and recovery
+
+**Диагностика** inspects Explorer packages and checks managed SVG files against the selected palette. It does not apply changes. **Открыть журнал** opens `%LOCALAPPDATA%\AccentColorizer\AccentColorizer.log`. One previous log is retained at the 1 MiB rotation threshold.
+
+Background mode watches the Explorer accent key and checks SVG contents every 30 seconds when SVG is enabled. A failed update gets an additional retry after five seconds. Unchanged sets are left in place. If both original and live directories are present after a Windows update, inspect the conflict manually before proceeding.
+
+If the settings window cannot open, run `AccentColorizer.exe --recover`. Confirm the native prompt. Windows may ask for elevation separately for stopping the worker and restoring resources. For legacy junctions without a target record, run the new executable from the original installation folder. This does not disable autostart.
+
+### Hardware Vulkan for the settings window
 
 The window uses Slint's FemtoVG renderer with the wgpu Vulkan backend. It will not switch to DirectX, OpenGL, or software rendering. The selected GPU is shown in the window. If initialization fails, check that the vendor GPU driver is installed and that the current Windows session exposes a hardware Vulkan adapter.
 
@@ -94,6 +102,12 @@ Each package's replacement icons are prepared before publication. Publishing use
 New junctions and recognized existing junctions are recorded. This allows restoration to identify a broken junction even if its target is missing. An older, unrecorded broken junction is left untouched rather than guessed at.
 
 ---
+
+## Windows validation
+
+Run `cargo test --locked` on NTFS with permission to create temporary junctions and change test-file ACLs. Run `cargo test --locked installed_resources -- --ignored --nocapture` to benchmark isolated copies of the installed Explorer SVGs. Avoid running all ignored tests together because the desktop bitmap test changes the live theme.
+
+Before a stable release, use disposable Windows 11 installations on multiple builds. Record junction targets, original permissions and the desktop palette. Test automatic wallpaper changes, high contrast, logon, unlock, a Windows update and interrupted publication. Compare the restored files, owners, permissions and colors with the initial state. Check both one-shot and background operation.
 
 ## 🛠️ Building from Source
 
