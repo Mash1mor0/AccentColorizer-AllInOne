@@ -360,6 +360,32 @@ fn remove_generated_set(root: &Path, dir: &Path) -> io::Result<()> {
     fs::remove_dir_all(dir)
 }
 
+fn matches_templates(active: &Path, templates: &[SvgTemplate]) -> io::Result<bool> {
+    let mut count = 0;
+    for theme in ["theme-light", "theme-dark"] {
+        let dir = active.join(theme);
+        if is_reparse_point(&dir) { return Err(io::Error::other("Unexpected theme link")); }
+        if !dir.try_exists()? { return Ok(false); }
+        for item in fs::read_dir(dir)? {
+            let item = item?;
+            if themed_svg(&Path::new(theme).join(item.file_name())) {
+                if is_reparse_point(&item.path()) { return Err(io::Error::other("Unexpected SVG link")); }
+                count += 1;
+            }
+        }
+    }
+    if count != templates.len() { return Ok(false); }
+    for template in templates {
+        match fs::read(active.join(&template.rel_path)) {
+            Ok(bytes) if bytes != template.content.as_bytes() => return Ok(false),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e),
+            _ => {}
+        }
+    }
+    Ok(true)
+}
+
 fn apply_package(pkg: &DiscoveredPackage, light: &str, dark: &str, spotlight: &str) -> Result<usize, String> {
     let live = &pkg.contrast_standard_dir;
     let original = &pkg.genuine_orig_dir;
@@ -382,11 +408,15 @@ fn apply_package(pkg: &DiscoveredPackage, light: &str, dark: &str, spotlight: &s
         if !active.exists() && previous.is_dir() && !is_reparse_point(&previous) {
             fs::rename(&previous, &active).map_err(|e| format!("Cannot recover previous resources: {e}"))?;
         }
-        ensure_junction_setup(pkg)?;
+        if !original.is_dir() { return Err("Missing original SVG directory".into()); }
+        if active.exists() { ensure_junction_setup(pkg)?; }
     } else if read_target_record(pkg)?.is_some() {
         return Err("An incomplete change exists; run revert first".into());
     }
     let templates = load_templates(pkg, light, dark, spotlight)?;
+    if linked && matches_templates(&active, &templates).map_err(|e| format!("Cannot verify SVG: {e}"))? {
+        return Ok(0);
+    }
     let source = if original.is_dir() { original } else { live };
     fs::create_dir_all(root).map_err(|e| e.to_string())?;
     if previous.exists() {
@@ -521,6 +551,24 @@ fn replace_color_ignore_case(src: &str, old_hex: &str, new_hex: &str) -> String 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detects_missing_changed_and_obsolete_icons() -> io::Result<()> {
+        let root = std::env::temp_dir().join(format!("accent-verify-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        fs::create_dir(root.join("theme-light"))?;
+        fs::create_dir(root.join("theme-dark"))?;
+        let templates = [SvgTemplate { rel_path: "theme-light/a.svg".into(), content: "correct".into() }];
+        let icon = root.join(&templates[0].rel_path);
+        assert!(!matches_templates(&root, &templates)?);
+        fs::write(&icon, "corrupt")?;
+        assert!(!matches_templates(&root, &templates)?);
+        fs::write(&icon, "correct")?;
+        assert!(matches_templates(&root, &templates)?);
+        fs::write(root.join("theme-dark/obsolete.svg"), "old")?;
+        assert!(!matches_templates(&root, &templates)?);
+        fs::remove_dir_all(root)
+    }
 
     #[test]
     fn mixed_case_colors_preserve_unicode() {
