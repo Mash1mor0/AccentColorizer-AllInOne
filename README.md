@@ -1,141 +1,97 @@
-# AccentColorizer (Rust) - All-In-One
+# AccentColorizer — All-in-One
 
-> High-performance, portable Windows accent colorizer with a single Windows executable. Patches classic Win32 UI themes in-memory and updates Windows 11 File Explorer SVG resources as the accent changes.
+**A portable Windows accent colorizer with a native Rust GUI and hardware Vulkan rendering.**
 
----
+AccentColorizer brings the Windows accent color (or a custom RGB color) to classic Win32 controls, desktop and File Explorer selections, and optional Windows 11 Explorer SVG icons. It runs without a browser engine, external UI runtime, or a public command-line interface.
+
+[![Download AccentColorizer](https://img.shields.io/badge/Download-latest%20release-0078D4)](https://github.com/Mash1mor0/AccentColorizer-AllInOne/releases/latest)
+[![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev/)
+
+> [!IMPORTANT]
+> AccentColorizer changes Windows visual-style resources. The current version was developed and verified on a specific Windows 11 build. It is not a guarantee of compatibility with other builds, Insider channels, Windows updates, or Windows 10. Explorer SVG recoloring is optional and disabled by default.
+
+## Download and start
+
+1. Download **AccentColorizer.exe** from [Releases](https://github.com/Mash1mor0/AccentColorizer-AllInOne/releases).
+2. Keep the executable in a folder you can retain (especially when SVG recoloring is enabled).
+3. Double-click it to open the settings window. Choose the system accent or enter your own hexadecimal color.
+4. Select the Windows elements you want to recolor and click **Применить** (Apply).
+
+There is no installer. The shared light/dark Win32 default reference is embedded in the executable; no separate BIN file is required. The window uses Slint with FemtoVG/wgpu and **hardware Vulkan only**. DirectX, OpenGL, and software rendering are not fallbacks. Administrator rights are requested only for operations that require them.
+
+## Features
+
+| Feature | Behavior |
+| --- | --- |
+| System or custom accent | The live Windows accent is displayed independently from the custom color editor. |
+| Classic Win32 controls | Recolors context menus, traditional controls, and progress indicators in memory. |
+| Selection appearance | Recolors File Explorer and desktop selection plates, including rounded corners, borders and opacity. |
+| Explorer SVG icons | Optional recoloring of themed SVGs in Windows 11, preserving originals and recording recovery information. |
+| Background mode | Responds to actual changes in Windows theme and accent; avoids repeated application of unchanged styles. |
+| Autostart | Registers or removes the background worker through the Windows Task Scheduler. |
+| Diagnostics | Displays SVG package health; opens the log of application and recovery operations. |
+
+## Using the application
+
+| Russian interface | Action |
+| --- | --- |
+| **Применить** | Apply selected settings once. |
+| **Восстановить** | Restore original Win32 colors, pixels, shapes and managed SVG resources. |
+| **Сохранить** | Save preferences without applying them. |
+| **Запустить / Остановить** | Start or stop the background worker. Stopping restores the worker's recorded changes. |
+| **Включить / обновить автозапуск** | Enable or update startup with the current settings. |
+| **Отключить автозапуск** | Remove the scheduled startup task. |
+| **Диагностика / Открыть журнал** | Check current SVG resources or inspect the diagnostic log. |
+
+Closing the settings window does not stop the background worker. The scheduled worker starts approximately 30 seconds after sign-in. Stop it before running a manual apply or restore. If upgrading an old CLI-based installation, recreate its startup task through the GUI.
+
+## How restoration works
+
+### Win32
+
+The [shared default reference](assets/Win32Defaults.md) is stored in **assets/Win32Defaults.bin** and embedded at build time. It contains independent light and dark raster profiles, with the original BGRA pixel data and standard blue Windows system palette. The resource identity and dimensions are checked against the local state. A different resource is backed up locally before editing rather than assuming that all Windows versions use identical images.
+
+Protected persistent default profiles are retained separately from the per-logon undo journal. Repeated accent changes do not replace previously captured original pixels. Manual Restore uses the appropriate default profile; background Stop restores its recorded changes. Recovery is deferred during high contrast.
+
+### SVG resources
+
+The SVG option uses directory junctions and stages complete replacement icon sets before publication. Original resources remain available for restoration. The worker records directory identities and saves original ownership and DACL information in protected registry storage. This allows rollback after interrupted updates and recognized broken junctions.
+
+The SVG option changes how Explorer resolves resources in SystemApps. Use Restore before moving or deleting the executable folder. Legacy installations without recovery data cannot always have their exact earlier permissions reconstructed. SFC/DISM and Windows update compatibility are not guaranteed.
 
 > [!WARNING]
-> ### ⚠️ System Compatibility & Disclaimer
-> This software has been developed, tuned, and tested **exclusively on the author's specific Windows 11 build**. 
-> 
-> **There is NO guarantee** that it will launch properly, look correct, or function stably on other Windows 11 builds (such as Insider Preview builds, Enterprise LTSC, or custom-stripped editions) or on **Windows 10**. 
-> 
-> Use this utility at your own risk and discretion.
+> The command bar in an already open Explorer window can retain cached SVG images even after the icon files are updated. Open a new Explorer window to see the current colors. AccentColorizer does not repeatedly send repaint messages, toggle the system theme, or restart Explorer in background mode. Manual Explorer restart is optional; close active file operations first.
 
----
+The investigation, including resource-index and ETW results, is documented in [Explorer glyph refresh](docs/explorer-glyph-refresh.md).
 
-## 🌟 Features & Architecture
+## Recovery and troubleshooting
 
-* **Pure In-Memory Win32 Theming**:
-  * Dynamically modifies visual style bitmaps in `uxtheme.dll` memory cache and system color tables (`SetSysColors`).
-  * Seamlessly colorizes classic context menus, popup menus, buttons, edit boxes, trackbars, tabs, and common dialog controls.
-  * Classic progress bar colorization is enabled by default.
-  * Before writing Win32 styles, the worker saves system colors and original bitmap pixels (including selection borders and transparency) in a protected volatile registry key under `HKLM\SOFTWARE\AccentColorizer-Win32-v1`. Each logon has a separate undo journal. An independent protected non-volatile Win32 default profile is retained for each Windows build and application theme mode; the first original bitmap is never overwritten by a subsequent recoloring. One-shot apply and background mode use the same default and undo data.
-  * Restore in the same Windows logon. Recovery reopens theme resources by class, part, state, property and dimensions. It skips pixels and colors changed independently and defers Win32 recovery during high contrast. Capture a new default profile before any Win32 modification (a clean restart is necessary after older versions). The shared `assets/Win32Defaults.bin` contains verified reference colors and separate original raster profiles for light and dark application modes. It is embedded in the executable; compatible bitmap IDs, dimensions and pixels are checked against the locally read originals. Different resources are backed up locally before editing. A verified capture for the current machine can also seed its protected profile from the settings folder (`win32-default-<build>.<UBR>-<light|dark>.bin`). Explicit Restore reopens known resource IDs, restores captured BGRA pixels and default colors, and retains the persistent reference; background Stop restores its session journal. Unknown resources or missing dimensions are not fabricated. The snapshot cannot reconstruct changes made before the first backup, including edits by older versions.
+- If the graphical window fails to initialize, verify that a hardware Vulkan-capable GPU and driver are available in the current Windows session.
+- The emergency recovery entry point **AccentColorizer.exe --recover** opens a native confirmation dialog without initializing Slint/Vulkan. It stops the worker and restores managed resources; disabling autostart remains a separate operation.
+- Settings and rotating logs are stored under **%LOCALAPPDATA%\AccentColorizer**.
+- A clean Windows restart before first use of the new recovery mechanism is important when an older version has already modified in-memory Win32 resources.
+- High contrast remains controlled by Windows. The application does not overwrite that palette.
 
-* **Windows 11 File Explorer SVG Icons (NTFS Junction Architecture)**:
-  * Uses non-destructive NTFS Directory Junctions (`mklink /J`) pointing from Windows system folders to a local directory next to the executable.
-  * Original SVG resources remain in `SystemApps`. New installations save the owner and DACL before granting temporary access to the two affected directories.
-  * This still changes how Explorer resolves its SVG resource directories. SFC and DISM compatibility is not guaranteed across builds. Explorer SVG recoloring is off by default. Use **Restore original** to undo an existing SVG patch.
-  * Zero code injection into `explorer.exe`, zero API hooking, zero third-party DLL dependencies.
+## Architecture and build
 
-* **8px Continuous Rounded Selection Plates**:
-  * Replaces legacy sharp selection rectangles on the Desktop and in File Explorer with modern, continuous 8px rounded corners.
-  * Hand-tuned opacity and border balance matching Windows 11:
-    * **State 2 (Hover / Hot)**: 30% fill opacity with a continuous 1px border.
-    * **State 3 (Selected)**: 45% fill opacity borderless.
-    * **State 6 (Hot Selected)**: 70% fill opacity borderless.
-    * **State 5 (Unfocused Selection)**: 20% fill opacity borderless.
+The executable is implemented in Rust. The Slint window is in `ui/main.slint`, the Win32 renderer and recovery code in `src/win32_theme`, SVG publication/junction handling in `src/e11_svg`, and the background listener and elevated worker in `src/listener.rs` and `src/operation.rs`.
 
-* **Real-Time Dynamic Synchronization**:
-  * Runs as a background process that waits for Windows events.
-  * Intercepts Windows messages (`WM_SETTINGCHANGE`, `WM_DWMCOLORIZATIONCOLORCHANGED`, `WM_THEMECHANGED`, `WM_WTSSESSION_CHANGE`) with a built-in debounce timer to immediately re-colorize UI whenever you change your Windows accent color or switch between Light and Dark mode.
+Build on Windows with the stable Rust MSVC toolchain and Windows SDK:
 
-* **Single Self-Contained Portable Binary**:
-  * Compiled with `#![windows_subsystem = "windows"]` for completely silent execution (no flashing console windows or lingering `conhost.exe`).
-  * Single `.exe` with a Slint interface; no browser, WebView, or separate UI runtime. A hardware Vulkan driver is required.
-  * Automatically requests Administrator privileges only when needed.
-
----
-
-## 📸 Gallery
-
-### File Explorer SVG Icons (Light & Dark Themes)
-![File Explorer Icons Light](screenshots/1.png)
-![File Explorer Icons Dark](screenshots/2.png)
-![File Explorer Tabs & Navigation](screenshots/5.png)
-![File Explorer Toolbar](screenshots/6.png)
-
-### UI Selection Plates & Context Menus
-![Context Menus & Selections](screenshots/3.png)
-![Win32 Menus & Controls](screenshots/4.png)
-![Desktop Item Selection](screenshots/7.png)
-![Explorer Item Selection](screenshots/8.png)
-
----
-
-## Quick Start
-
-Double-click `AccentColorizer.exe`. This opens the settings window without making system changes or requesting administrator rights. The emergency command `AccentColorizer.exe --recover` works without launching Slint. The Russian interface groups these controls:
-
-| Control | What it does |
-| --- | --- |
-| System color / Custom color | Follow the Windows accent or enter a fixed `#RRGGBB` color with a preview. |
-| Recoloring switches | Control classic menus and controls, progress bars, File Explorer selection, desktop selection, and Windows 11 Explorer SVG icons separately. |
-| Restart Explorer | Force a restart of the current desktop shell only after manual SVG changes. Close active file operations first. Background mode never restarts Explorer. |
-| **Сохранить настройки** | Save your local profile without changing active colors or the startup task. |
-| **Применить** / **Восстановить исходное** | Apply the selected options once or restore the original resources. Stop background mode first. |
-| Background controls | Start or stop following Windows theme and accent changes. |
-| Autostart controls | Register, update, or remove the Windows Task Scheduler task. To change an existing task's options, use the enable/update button again. |
-
-Operations that affect the system request administrator privileges separately. Closing the settings window does not stop background mode. The autostart task starts background mode after sign-in with a 30-second delay and can run on battery. If upgrading from a version with terminal commands, recreate the old task from the new window; old task arguments are no longer accepted.
-
-### Diagnostics and recovery
-
-**Диагностика** inspects Explorer packages and checks managed SVG files against the selected palette. It does not apply changes. **Открыть журнал** opens `%LOCALAPPDATA%\AccentColorizer\AccentColorizer.log`. One previous log is retained at the 1 MiB rotation threshold.
-
-The settings window displays the current Windows accent and its hex value independently of the custom color field. Explorer can keep command bar icons loaded after an accent change. If an existing toolbar still shows the previous color, open a new Explorer window. Background mode does not close windows or toggle the Windows theme.
-
-Background mode watches the Explorer accent key and checks SVG contents every 30 seconds when SVG is enabled. A failed update gets an additional retry after five seconds. Unchanged sets are left in place. If both original and live directories are present after a Windows update, inspect the conflict manually before proceeding.
-
-If the settings window cannot open, run `AccentColorizer.exe --recover`. Confirm the native prompt. Windows may ask for elevation separately for stopping the worker and restoring resources. For legacy junctions without a target record, run the new executable from the original installation folder. This does not disable autostart.
-
-### Hardware Vulkan for the settings window
-
-The window uses Slint's FemtoVG renderer with the wgpu Vulkan backend. It will not switch to DirectX, OpenGL, or software rendering. If initialization fails, check that the vendor GPU driver is installed and that the current Windows session exposes a hardware Vulkan adapter.
-
-### Restoring Windows resources
-
-Stop background mode, then use the restore button before moving or removing the executable folder. Disable autostart separately if you no longer want it to run at sign-in.
-
-New SVG installations save the original owner and DACL in an Administrators/SYSTEM-only machine registry journal before touching SystemApps permissions. Restoration checks the saved directory identities. Legacy installations without a journal use the previous TrustedInstaller fallback; their exact earlier permissions cannot be reconstructed.
-
-Each package's replacement icons are prepared before publication. Publishing uses directory renames, not an atomic switch: after an interruption, the next apply can recover a retained previous set. Do not delete recovery files manually. The background process restores the SVG packages it applied when high contrast is enabled and leaves the Windows high-contrast palette alone.
-
-New junctions and recognized existing junctions are recorded. This allows restoration to identify a broken junction even if its target is missing. An older, unrecorded broken junction is left untouched rather than guessed at.
-
----
-
-## Windows validation
-
-Run `cargo test --locked` on NTFS with permission to create temporary junctions and change test-file ACLs. Run `cargo test --locked installed_resources -- --ignored --nocapture` to benchmark isolated copies of the installed Explorer SVGs. Avoid running all ignored tests together because the desktop bitmap test changes the live theme.
-
-Before a stable release, use disposable Windows 11 installations on multiple builds. Record junction targets, original permissions and the desktop palette. Test automatic wallpaper changes, high contrast, logon, unlock, a Windows update and interrupted publication. Compare the restored files, owners, permissions and colors with the initial state. Check both one-shot and background operation.
-
-## 🛠️ Building from Source
-
-### Prerequisites
-* Rust 1.95 or later with the Windows MSVC toolchain.
-* Windows 11 SDK (standard build environment).
-
-### Build Command
-```cmd
-cd AccentColorizer-AllInOne
+```powershell
 cargo build --locked --release
 ```
 
-The resulting standalone executable will be generated at:
-`target/release/AccentColorizer.exe`.
+The resulting standalone binary is `target/release/AccentColorizer.exe`.
 
----
+Run the safe automated tests with `cargo test --locked` and static checks with `cargo clippy --locked --all-targets -- -D warnings`. Do not run every ignored test at once; the ignored desktop bitmap test changes live visual styles. Disposable Windows 11 installations are recommended for cross-build, high-contrast, interrupted-update and rollback verification.
 
-## 👏 Special Thanks & Credits
+## Credits and licenses
 
-This project builds upon ideas and previous implementations by the Windows theming community:
-* Thanks to **[@krlvm](https://github.com/krlvm)** for the original [AccentColorizer](https://github.com/krlvm/AccentColorizer) and [AccentColorizer-E11](https://github.com/krlvm/AccentColorizer-E11) projects.
-* Thanks to **[@mcdenis](https://github.com/mcdenis)** for the original [AccentApplicator](https://github.com/mcdenis/AccentApplicator).
-* Thanks to **[@rounk-ctrl](https://github.com/rounk-ctrl)** for reviving and updating the codebase.
-
-* The graphical interface uses [Slint](https://slint.dev/) under its [Royalty-Free License](https://slint.dev/legal/royalty-free/). Attribution is displayed below and on the release download page.
+- [krlvm](https://github.com/krlvm) — original AccentColorizer and AccentColorizer-E11.
+- [mcdenis](https://github.com/mcdenis) — original AccentApplicator.
+- [rounk-ctrl](https://github.com/rounk-ctrl) — updates to the original codebase.
+- [Slint](https://slint.dev/) — native GUI toolkit; [Royalty-Free License](https://slint.dev/legal/royalty-free/).
+- The project's source is distributed under the [MIT License](LICENSE). Windows-derived reference resources retain their respective rights.
 
 [![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev/)
