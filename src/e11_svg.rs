@@ -61,7 +61,7 @@ fn grant_app_packages_read(dir: &Path) -> io::Result<()> {
     for trustee in ["*S-1-15-2-1:(OI)(CI)(RX)", "*S-1-5-32-545:(OI)(CI)(RX)"] {
         let status = Command::new("icacls.exe")
             .arg(dir)
-            .args(["/grant", trustee, "/T", "/Q"])
+            .args(["/grant", trustee, "/Q"])
             .creation_flags(CREATE_NO_WINDOW)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -401,6 +401,7 @@ fn apply_package(pkg: &DiscoveredPackage, light: &str, dark: &str, spotlight: &s
         STAGE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     fs::create_dir(&stage).map_err(|e| e.to_string())?;
     let result = (|| -> Result<usize, String> {
+        grant_app_packages_read(&stage).map_err(|e| format!("Cannot grant access to staged resources: {e}"))?;
         copy_other_assets(source, source, &stage).map_err(|e| format!("Cannot stage {}: {e}", source.display()))?;
         for t in templates.iter() {
             let path = stage.join(&t.rel_path);
@@ -409,7 +410,6 @@ fn apply_package(pkg: &DiscoveredPackage, light: &str, dark: &str, spotlight: &s
                 f.sync_all()
             }).map_err(|e| format!("Cannot stage {}: {e}", path.display()))?;
         }
-        grant_app_packages_read(&stage).map_err(|e| format!("Cannot grant access to staged resources: {e}"))?;
         rename_staged_set(&stage, &active, &previous)
             .map_err(|e| format!("Cannot publish {}: {e}", pkg.package_name))?;
         if let Err(error) = ensure_junction_setup(pkg) {
