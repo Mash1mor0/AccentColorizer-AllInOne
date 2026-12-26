@@ -96,9 +96,28 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+pub(crate) fn recover() -> i32 {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IDYES, MB_DEFBUTTON2, MB_YESNO, MB_OK, MessageBoxW};
+    let caption = encode_wide("AccentColorizer");
+    let question = encode_wide("Остановить фоновый процесс и восстановить SVG и системные цвета? Для старой установки запустите программу из исходной папки.");
+    if unsafe { MessageBoxW(std::ptr::null_mut(), question.as_ptr(), caption.as_ptr(), MB_YESNO | MB_DEFBUTTON2) } != IDYES {
+        return 2;
+    }
+    for action in [Action::Stop, Action::Revert] {
+        let request = Request { action, settings: Settings::default() };
+        let result = system::launch_worker(&request.argument(), u32::MAX);
+        if action == Action::Stop && matches!(result, Ok(Some(0 | 15 | 20))) { continue; }
+        let code = match &result { Ok(Some(code)) => *code as i32, _ => 1 };
+        let text = encode_wide(&result_text(action, result));
+        unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), caption.as_ptr(), MB_OK); }
+        return code;
+    }
+    unreachable!()
+}
+
 pub(crate) fn show_startup_error(error: &dyn std::error::Error) {
     let caption = encode_wide("AccentColorizer");
-    let text = encode_wide(&format!("Не удалось запустить окно с аппаратным Vulkan.\n\n{error}"));
+    let text = encode_wide(&format!("Не удалось запустить окно с аппаратным Vulkan.\n\n{error}\n\nДля восстановления запустите AccentColorizer.exe --recover"));
     unsafe {
         use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
         MessageBoxW(std::ptr::null_mut(), text.as_ptr(), caption.as_ptr(), MB_OK | MB_ICONERROR);
