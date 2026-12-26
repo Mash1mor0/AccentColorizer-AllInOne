@@ -62,8 +62,6 @@ The SVG option changes how Explorer resolves resources in SystemApps. Use Restor
 > [!WARNING]
 > The command bar in an already open Explorer window can retain cached SVG images even after the icon files are updated. Open a new Explorer window to see the current colors. AccentColorizer does not repeatedly send repaint messages, toggle the system theme, or restart Explorer in background mode. Manual Explorer restart is optional; close active file operations first.
 
-The investigation, including resource-index and ETW results, is documented in [Explorer glyph refresh](docs/explorer-glyph-refresh.md).
-
 ## Recovery and troubleshooting
 
 - If the graphical window fails to initialize, verify that a hardware Vulkan-capable GPU and driver are available in the current Windows session.
