@@ -70,6 +70,7 @@ fn failure(outcome: Outcome, error: impl std::fmt::Display) -> Outcome {
 
 pub(crate) fn execute(request: Request) -> Outcome {
     if !system::is_elevated() { return Outcome::NotElevated; }
+    crate::log_info!("Worker {:?}", request.action);
     match request.action {
         Action::Stop => return stop_background(),
         Action::EnableAutostart => {

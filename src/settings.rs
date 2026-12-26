@@ -81,7 +81,7 @@ impl Settings {
     }
 }
 
-fn profile_path() -> io::Result<PathBuf> {
+pub(crate) fn profile_path() -> io::Result<PathBuf> {
     env::var_os("LOCALAPPDATA")
         .map(|p| PathBuf::from(p).join("AccentColorizer").join("settings.v1"))
         .ok_or_else(|| io::Error::other("Windows не сообщил путь LocalAppData"))

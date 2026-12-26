@@ -47,6 +47,14 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     });
+    let weak = ui.as_weak();
+    ui.on_open_log(move || {
+        crate::log_info!("Opening diagnostics");
+        if let Err(e) = system::log_path().and_then(|path| std::process::Command::new("notepad.exe").arg(path).spawn())
+            && let Some(ui) = weak.upgrade() {
+            ui.set_status(format!("Не удалось открыть журнал: {e}").into());
+        }
+    });
     let connect = |action| {
         let weak = ui.as_weak();
         move || { if let Some(ui) = weak.upgrade() { dispatch(&ui, action); } }

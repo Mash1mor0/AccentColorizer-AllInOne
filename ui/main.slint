@@ -26,6 +26,7 @@ export component AccentWindow inherits Window {
 
     callback preview-changed();
     callback save();
+    callback open-log();
     callback apply();
     callback revert();
     callback start-background();
@@ -101,6 +102,7 @@ export component AccentWindow inherits Window {
             }
             HorizontalBox {
                 padding: 0px;
+                Button { text: "Открыть журнал"; clicked => { root.open-log(); } }
                 Button { text: "О программе"; clicked => { root.show-about = !root.show-about; } }
                 Text { text: root.version; color: Palette.foreground; vertical-alignment: center; }
             }

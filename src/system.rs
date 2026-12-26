@@ -288,21 +288,40 @@ pub fn get_timestamp() -> String {
     unsafe {
         let mut st: SYSTEMTIME = std::mem::zeroed();
         GetLocalTime(&mut st);
-        format!("{:02}:{:02}:{:02}", st.wHour, st.wMinute, st.wSecond)
+        format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond)
     }
+}
+
+pub(crate) fn log_path() -> std::io::Result<PathBuf> {
+    Ok(crate::settings::profile_path()?.with_file_name("AccentColorizer.log"))
+}
+
+pub(crate) fn log(level: &str, message: std::fmt::Arguments<'_>) {
+    use std::io::Write;
+    let line = format!("[{}] [{level}] [{}] {message}", get_timestamp(), std::process::id());
+    let write = || -> std::io::Result<()> {
+        let path = log_path()?;
+        std::fs::create_dir_all(path.parent().unwrap())?;
+        if path.metadata().is_ok_and(|m| m.len() >= 1024 * 1024) {
+            std::fs::rename(&path, path.with_extension("old.log"))?;
+        }
+        let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+        writeln!(file, "{line}")
+    };
+    if let Err(e) = write() { eprintln!("{line} (log unavailable: {e})"); }
 }
 
 #[macro_export]
 macro_rules! log_info {
     ($($arg:tt)*) => {
-        println!("[{}] {}", $crate::system::get_timestamp(), format_args!($($arg)*))
+        $crate::system::log("INFO", format_args!($($arg)*))
     };
 }
 
 #[macro_export]
 macro_rules! log_err {
     ($($arg:tt)*) => {
-        eprintln!("[{}] {}", $crate::system::get_timestamp(), format_args!($($arg)*))
+        $crate::system::log("ERROR", format_args!($($arg)*))
     };
 }
 
