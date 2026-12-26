@@ -39,6 +39,18 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     preview(&ui);
+    update_accent(&ui);
+    let timer = slint::Timer::default();
+    let weak = ui.as_weak();
+    timer.start(
+        slint::TimerMode::Repeated,
+        std::time::Duration::from_millis(250),
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                update_accent(&ui);
+            }
+        },
+    );
 
     let weak = ui.as_weak();
     ui.on_save(move || {
@@ -224,21 +236,18 @@ fn populate(ui: &AccentWindow, s: &Settings) {
     ui.set_restart_explorer(c.restart_explorer);
 }
 
+fn update_accent(ui: &AccentWindow) {
+    let color = crate::color::get_current_system_accent();
+    let swatch = slint::Color::from_rgb_u8(color.r, color.g, color.b);
+    if ui.get_system_color() != swatch {
+        ui.set_system_color(swatch);
+        ui.set_system_hex(color.to_hex().into());
+    }
+}
+
 fn preview(ui: &AccentWindow) {
-    let color = if ui.get_custom_color() {
-        Rgb::from_hex(&ui.get_hex_color())
-    } else {
-        let theme = crate::theme::Theme::read(None);
-        Some(if theme.apps_dark {
-            theme.dark
-        } else {
-            theme.light
-        })
-    };
-    if let Some(color) = color {
-        let hex = color.to_hex();
-        let value = u32::from_str_radix(&hex[1..], 16).expect("Rgb generates valid hex");
-        ui.set_preview_color(slint::Color::from_argb_encoded(0xff00_0000 | value));
+    if let Some(color) = Rgb::from_hex(&ui.get_hex_color()) {
+        ui.set_preview_color(slint::Color::from_rgb_u8(color.r, color.g, color.b));
     }
 }
 

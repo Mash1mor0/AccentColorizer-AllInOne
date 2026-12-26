@@ -18,6 +18,8 @@ export component AccentWindow inherits Window {
     in property <bool> svg-supported;
     in property <bool> busy;
     in property <bool> gpu-ready;
+    in property <color> system-color;
+    in property <string> system-hex;
     in property <color> preview-color: #0078D4;
     in property <string> status: "Готово к настройке";
     in property <string> version;
@@ -39,7 +41,13 @@ export component AccentWindow inherits Window {
             padding: 20px;
             spacing: 10px;
             Text { text: "AccentColorizer"; color: Palette.foreground; font-size: 28px; font-weight: 650; }
-            Text { text: "Акцент"; color: Palette.foreground; font-size: 18px; font-weight: 650; }
+            HorizontalBox {
+                padding: 0px;
+                spacing: 10px;
+                Text { text: "Акцент"; horizontal-stretch: 1; color: Palette.foreground; font-size: 18px; font-weight: 650; }
+                Text { text: "Windows  " + root.system-hex; color: Palette.foreground; vertical-alignment: center; }
+                Rectangle { width: 34px; height: 26px; border-radius: 5px; background: root.system-color; }
+            }
             HorizontalBox {
                 padding: 0px;
                 spacing: 12px;
@@ -49,7 +57,7 @@ export component AccentWindow inherits Window {
                     enabled: !root.busy;
                     toggled => { root.preview-changed(); }
                 }
-                Rectangle {
+                if root.custom-color : Rectangle {
                     width: 34px;
                     height: 26px;
                     border-radius: 5px;
@@ -58,7 +66,7 @@ export component AccentWindow inherits Window {
                     accessible-label: "Предпросмотр акцентного цвета";
                 }
             }
-            LineEdit {
+            if root.custom-color : LineEdit {
                 text <=> root.hex-color;
                 placeholder-text: "#0078D4";
                 enabled: root.custom-color && !root.busy;
