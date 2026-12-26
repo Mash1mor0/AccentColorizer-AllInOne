@@ -158,7 +158,12 @@ pub fn apply_e11_colorization(
     let mut total_modified = 0;
 
     for pkg in packages {
-        total_modified += apply_package(pkg, &target_light_hex, &target_dark_hex, &target_spotlight_hex)?;
+        let started = std::time::Instant::now();
+        let written = apply_package(pkg, &target_light_hex, &target_dark_hex, &target_spotlight_hex)?;
+        if written > 0 {
+            crate::log_info!("{}: published {written} SVG in {:?}", pkg.package_name, started.elapsed());
+        }
+        total_modified += written;
     }
 
     Ok(total_modified)
@@ -223,6 +228,9 @@ fn apply_package(pkg: &DiscoveredPackage, light: &str, dark: &str, spotlight: &s
     }
     let templates = load_templates(pkg, light, dark, spotlight)?;
     if linked && matches_templates(&active, &templates).map_err(|e| format!("Cannot verify SVG: {e}"))? {
+        if previous.exists() {
+            remove_generated_set(root, &previous).map_err(|e| format!("Cannot clean previous SVG: {e}"))?;
+        }
         return Ok(0);
     }
     let source = if original.is_dir() { original } else { live };

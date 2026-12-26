@@ -71,6 +71,9 @@ fn exercise(source: Option<&Path>) -> io::Result<()> {
     let previous = active.with_file_name(format!(".previous-{}", pkg.package_name));
     fs::rename(&active, &previous)?;
     assert_eq!(apply("#334455").unwrap(), 0);
+    fs::create_dir(&previous)?;
+    assert_eq!(apply("#334455").unwrap(), 0);
+    assert!(!previous.exists());
     assert!(restore_svg_directory(&pkg).unwrap());
     assert_eq!(fs::read_to_string(pkg.contrast_standard_dir.join(test))?, "updated #0078D4");
     remove_generated_set(active.parent().unwrap(), &active)?;
