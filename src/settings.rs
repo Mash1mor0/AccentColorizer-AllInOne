@@ -78,41 +78,43 @@ impl Settings {
     pub(crate) fn load() -> io::Result<Self> {
         let path = profile_path()?;
         match fs::read_to_string(path) {
-            Ok(data) => Self::unpack(data.trim())
-                .ok_or_else(|| io::Error::other("Некорректный файл настроек")),
+            Ok(data) => {
+                Self::unpack(data.trim()).ok_or_else(|| io::Error::other("Invalid settings file"))
+            }
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e),
         }
     }
 
     pub(crate) fn save(&self) -> io::Result<()> {
-        use std::io::Write;
-        let path = profile_path()?;
-        fs::create_dir_all(
-            path.parent()
-                .ok_or_else(|| io::Error::other("Нет папки настроек"))?,
-        )?;
-        let staged = path.with_extension(format!("{}.tmp", std::process::id()));
-        let mut file = fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&staged)?;
-        let result = file
-            .write_all(self.pack().as_bytes())
-            .and_then(|()| file.sync_all());
-        drop(file);
-        let result = result.and_then(|()| fs::rename(&staged, &path));
-        if result.is_err() {
-            let _ = fs::remove_file(staged);
-        }
-        result
+        write_profile(&profile_path()?, self.pack().as_bytes())
     }
+}
+
+pub(crate) fn write_profile(path: &std::path::Path, data: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    fs::create_dir_all(
+        path.parent()
+            .ok_or_else(|| io::Error::other("Missing settings folder"))?,
+    )?;
+    let staged = path.with_extension(format!("{}.tmp", std::process::id()));
+    let mut file = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&staged)?;
+    let result = file.write_all(data).and_then(|()| file.sync_all());
+    drop(file);
+    let result = result.and_then(|()| fs::rename(&staged, path));
+    if result.is_err() {
+        let _ = fs::remove_file(staged);
+    }
+    result
 }
 
 pub(crate) fn profile_path() -> io::Result<PathBuf> {
     env::var_os("LOCALAPPDATA")
         .map(|p| PathBuf::from(p).join("AccentColorizer").join("settings.v1"))
-        .ok_or_else(|| io::Error::other("Windows не сообщил путь LocalAppData"))
+        .ok_or_else(|| io::Error::other("Windows did not provide LocalAppData"))
 }
 
 #[cfg(test)]

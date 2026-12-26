@@ -5,6 +5,7 @@ use slint::wgpu_30::{WGPUConfiguration, WGPUSettings, wgpu};
 use slint::{ComponentHandle, GraphicsAPI, RenderingState};
 
 use crate::color::{Rgb, encode_wide};
+use crate::localization::Language;
 use crate::operation::{Action, Request};
 use crate::settings::Settings;
 use crate::system::{self, WindowsVersion};
@@ -22,16 +23,45 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         .select()?;
 
     let ui = AccentWindow::new()?;
-    ui.set_version(concat!("Версия ", env!("CARGO_PKG_VERSION")).into());
+    let initial_language = Language::load();
+    ui.set_russian(initial_language.is_russian());
+    ui.set_status(initial_language.ready().into());
+    ui.set_version(env!("CARGO_PKG_VERSION").into());
     ui.set_svg_supported(system::detect_windows_version() >= WindowsVersion::Win11);
     match Settings::load() {
         Ok(s) => populate(&ui, &s),
         Err(e) => {
             populate(&ui, &Settings::default());
-            ui.set_status(format!("Настройки не загружены: {e}").into());
+            ui.set_status(
+                format!(
+                    "{}: {e}",
+                    initial_language.text("Settings could not be loaded", "Настройки не загружены")
+                )
+                .into(),
+            );
         }
     }
 
+    let weak = ui.as_weak();
+    ui.on_language_changed(move || {
+        if let Some(ui) = weak.upgrade() {
+            let language = language(&ui);
+            ui.set_diagnostics("".into());
+            match language.save() {
+                Ok(()) => ui.set_status(language.ready().into()),
+                Err(e) => ui.set_status(
+                    format!(
+                        "{}: {e}",
+                        language.text(
+                            "Could not save interface language",
+                            "Не удалось сохранить язык интерфейса"
+                        )
+                    )
+                    .into(),
+                ),
+            }
+        }
+    });
     let weak = ui.as_weak();
     ui.on_preview_changed(move || {
         if let Some(ui) = weak.upgrade() {
@@ -57,7 +87,12 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(ui) = weak.upgrade() {
             match from_window(&ui).and_then(|s| s.save().map_err(|e| e.to_string())) {
                 Ok(()) => ui.set_status(
-                    "Настройки сохранены. Автозапуск обновляется отдельной кнопкой.".into(),
+                    language(&ui)
+                        .text(
+                            "Settings saved. Update autostart using its separate button.",
+                            "Настройки сохранены. Автозапуск обновляется отдельной кнопкой.",
+                        )
+                        .into(),
                 ),
                 Err(e) => ui.set_status(e.into()),
             }
@@ -70,7 +105,13 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             .and_then(|path| std::process::Command::new("notepad.exe").arg(path).spawn())
             && let Some(ui) = weak.upgrade()
         {
-            ui.set_status(format!("Не удалось открыть журнал: {e}").into());
+            ui.set_status(
+                format!(
+                    "{}: {e}",
+                    language(&ui).text("Could not open the log", "Не удалось открыть журнал")
+                )
+                .into(),
+            );
         }
     });
     let weak = ui.as_weak();
@@ -84,26 +125,32 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         };
         ui.set_busy(true);
+        let lang = language(&ui);
         let weak = ui.as_weak();
         std::thread::spawn(move || {
             let theme = crate::theme::Theme::read(settings.config.custom_accent_hex.as_deref());
             let mut lines = vec![format!(
-                "Палитра {} / {} · Высокая контрастность: {}",
+                "{} {} / {} · {}: {}",
+                lang.text("Palette", "Палитра"),
                 theme.light.to_hex(),
                 theme.dark.to_hex(),
+                lang.text("High contrast", "Высокая контрастность"),
                 if theme.high_contrast {
-                    "да"
+                    lang.text("yes", "да")
                 } else {
-                    "нет"
+                    lang.text("no", "нет")
                 }
             )];
             let packages = crate::e11_svg::find_e11_packages();
             if packages.is_empty() {
-                lines.push("Пакеты SVG не найдены".into());
+                lines.push(
+                    lang.text("No SVG packages found", "Пакеты SVG не найдены")
+                        .into(),
+                );
             }
             for pkg in packages {
-                let state =
-                    crate::e11_svg::diagnose(&pkg, theme.light, theme.dark).unwrap_or_else(|e| e);
+                let state = crate::e11_svg::diagnose(&pkg, theme.light, theme.dark, lang)
+                    .unwrap_or_else(|e| e);
                 lines.push(format!("{}: {state}", pkg.package_name));
             }
             let _ = weak.upgrade_in_event_loop(move |ui| {
@@ -136,7 +183,14 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             }
             let GraphicsAPI::WGPU30 { device, .. } = api else {
-                *renderer_error.borrow_mut() = Some("Графический бэкенд не является wgpu.".into());
+                *renderer_error.borrow_mut() = Some(
+                    initial_language
+                        .text(
+                            "The graphics backend is not wgpu.",
+                            "Графический бэкенд не является wgpu.",
+                        )
+                        .into(),
+                );
                 let _ = slint::quit_event_loop();
                 return;
             };
@@ -148,8 +202,14 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
                 )
             {
                 *renderer_error.borrow_mut() = Some(format!(
-                    "Нужна аппаратная видеокарта Vulkan. Обнаружено: {} ({:?}, {:?}).",
-                    info.name, info.backend, info.device_type
+                    "{}: {} ({:?}, {:?}).",
+                    initial_language.text(
+                        "A hardware Vulkan adapter is required. Detected",
+                        "Нужна аппаратная видеокарта Vulkan. Обнаружено"
+                    ),
+                    info.name,
+                    info.backend,
+                    info.device_type
                 ));
                 let _ = slint::quit_event_loop();
                 return;
@@ -158,7 +218,15 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
                 ui.set_gpu_ready(true);
             });
         })
-        .map_err(|e| format!("Не удалось проверить графический бэкенд: {e:?}"))?;
+        .map_err(|e| {
+            format!(
+                "{}: {e:?}",
+                initial_language.text(
+                    "Could not validate the graphics backend",
+                    "Не удалось проверить графический бэкенд"
+                )
+            )
+        })?;
 
     ui.run()?;
     if let Some(error) = init_error.borrow_mut().take() {
@@ -172,9 +240,8 @@ pub(crate) fn recover() -> i32 {
         IDYES, MB_DEFBUTTON2, MB_OK, MB_YESNO, MessageBoxW,
     };
     let caption = encode_wide("AccentColorizer");
-    let question = encode_wide(
-        "Остановить фоновый процесс и восстановить SVG, цвета и формы выделения Win32? Для старой установки запустите программу из исходной папки.",
-    );
+    let lang = Language::load();
+    let question = encode_wide(lang.text("Stop the background worker and restore SVG icons, Win32 colors and selection shapes? For a legacy installation, run from its original folder.", "Остановить фоновый процесс и восстановить SVG, цвета и формы выделения Win32? Для старой установки запустите программу из исходной папки."));
     if unsafe {
         MessageBoxW(
             std::ptr::null_mut(),
@@ -199,7 +266,7 @@ pub(crate) fn recover() -> i32 {
             Ok(Some(code)) => *code as i32,
             _ => 1,
         };
-        let text = encode_wide(&result_text(action, result));
+        let text = encode_wide(&result_text(action, result, lang));
         unsafe {
             MessageBoxW(std::ptr::null_mut(), text.as_ptr(), caption.as_ptr(), MB_OK);
         }
@@ -210,8 +277,17 @@ pub(crate) fn recover() -> i32 {
 
 pub(crate) fn show_startup_error(error: &dyn std::error::Error) {
     let caption = encode_wide("AccentColorizer");
+    let lang = Language::load();
     let text = encode_wide(&format!(
-        "Не удалось запустить окно с аппаратным Vulkan.\n\n{error}\n\nДля восстановления запустите AccentColorizer.exe --recover"
+        "{}\n\n{error}\n\n{}",
+        lang.text(
+            "Could not start the window with hardware Vulkan.",
+            "Не удалось запустить окно с аппаратным Vulkan."
+        ),
+        lang.text(
+            "For recovery, run AccentColorizer.exe --recover",
+            "Для восстановления запустите AccentColorizer.exe --recover"
+        )
     ));
     unsafe {
         use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
@@ -222,6 +298,10 @@ pub(crate) fn show_startup_error(error: &dyn std::error::Error) {
             MB_OK | MB_ICONERROR,
         );
     }
+}
+
+fn language(ui: &AccentWindow) -> Language {
+    Language::from_russian(ui.get_russian())
 }
 
 fn populate(ui: &AccentWindow, s: &Settings) {
@@ -258,8 +338,14 @@ fn from_window(ui: &AccentWindow) -> Result<Settings, String> {
         | u8::from(ui.get_desktop_selection()) << 3
         | u8::from(ui.get_svg_icons() && ui.get_svg_supported()) << 4
         | u8::from(ui.get_restart_explorer()) << 5;
-    Settings::from_fields(bits, ui.get_custom_color(), &ui.get_hex_color())
-        .ok_or_else(|| "Введите цвет в формате #RRGGBB, например #0078D4.".into())
+    Settings::from_fields(bits, ui.get_custom_color(), &ui.get_hex_color()).ok_or_else(|| {
+        language(ui)
+            .text(
+                "Enter a color in #RRGGBB format, for example #0078D4.",
+                "Введите цвет в формате #RRGGBB, например #0078D4.",
+            )
+            .into()
+    })
 }
 
 fn dispatch(ui: &AccentWindow, action: Action) {
@@ -288,7 +374,14 @@ fn dispatch(ui: &AccentWindow, action: Action) {
     };
 
     ui.set_busy(true);
-    ui.set_status("Ожидаю подтверждения Windows и результата…".into());
+    let lang = language(ui);
+    ui.set_status(
+        lang.text(
+            "Waiting for Windows confirmation and the result…",
+            "Ожидаю подтверждения Windows и результата…",
+        )
+        .into(),
+    );
     let weak = ui.as_weak();
     std::thread::spawn(move || {
         let request = Request { action, settings };
@@ -298,7 +391,7 @@ fn dispatch(ui: &AccentWindow, action: Action) {
             u32::MAX
         };
         let result = system::launch_worker(&request.argument(), timeout);
-        let message = result_text(action, result);
+        let message = result_text(action, result, lang);
         let _ = weak.upgrade_in_event_loop(move |ui| {
             ui.set_busy(false);
             ui.set_status(message.into());
@@ -306,32 +399,133 @@ fn dispatch(ui: &AccentWindow, action: Action) {
     });
 }
 
-fn result_text(action: Action, result: std::io::Result<Option<u32>>) -> String {
+fn result_text(action: Action, result: std::io::Result<Option<u32>>, lang: Language) -> String {
+    let t = |en, ru| lang.text(en, ru).to_string();
     match result {
-        Err(e) if e.raw_os_error() == Some(1223) => "Запрос прав администратора отменён.".into(),
-        Err(e) => format!("Windows не запустил операцию: {e}"),
-        Ok(None) if action == Action::Watch => "Фоновый процесс запущен и продолжает работать.".into(),
+        Err(e) if e.raw_os_error() == Some(1223) => t(
+            "Administrator request cancelled.",
+            "Запрос прав администратора отменён.",
+        ),
+        Err(e) => format!(
+            "{}: {e}",
+            lang.text(
+                "Windows could not start the operation",
+                "Windows не запустил операцию"
+            )
+        ),
+        Ok(None) if action == Action::Watch => t(
+            "The background worker is running.",
+            "Фоновый процесс запущен и продолжает работать.",
+        ),
         Ok(Some(0)) => match action {
-            Action::Apply => "Настройки применены.",
-            Action::Revert => "Восстановление выполнено. При необходимости перезапустите Проводник.",
-            Action::Watch => "Фоновый процесс завершился.",
-            Action::Stop => "Фоновый процесс остановлен.",
-            Action::EnableAutostart => "Автозапуск настроен с текущими параметрами.",
-            Action::DisableAutostart => "Автозапуск отключён.",
-        }.into(),
-        Ok(Some(10)) => "AccentColorizer уже работает. Остановите фоновый процесс и повторите.".into(),
-        Ok(Some(11)) => "Windows использует высокую контрастность. Цвета не изменены.".into(),
-        Ok(Some(12)) => "Не удалось применить SVG. При необходимости нажмите «Восстановить».".into(),
-        Ok(Some(13)) => "Не удалось полностью восстановить SVG. Журнал восстановления сохранён, если он был создан.".into(),
-        Ok(Some(14)) => "Не удалось завершить настройку автозапуска. Задача могла сохраниться частично; повторите операцию или отключите автозапуск.".into(),
-        Ok(Some(15)) => "Фоновый процесс новой версии в этом сеансе не найден.".into(),
-        Ok(Some(16)) => "Остановка запрошена, но фоновый процесс ещё не завершился.".into(),
-        Ok(Some(17)) => "Не удалось запустить или полностью завершить фоновый процесс.".into(),
-        Ok(Some(18)) => "На этом ПК не найдены пакеты SVG Проводника.".into(),
-        Ok(Some(20)) => "Процесс остановлен. Полное восстановление не подтверждено. Проверьте журнал и нажмите «Восстановить».".into(),
-        Ok(Some(21)) => "Ресурсы изменены. Перезапустите Проводник вручную.".into(),
-        Ok(Some(22)) => "Операция Win32 не завершена. Проверьте журнал и повторите восстановление в обычной теме.".into(),
-        Ok(Some(code)) => format!("Операция Windows завершилась с кодом {code}."),
-        Ok(None) => "Операция ещё выполняется.".into(),
+            Action::Apply => t("Settings applied.", "Настройки применены."),
+            Action::Revert => t(
+                "Restoration complete. Restart Explorer if needed.",
+                "Восстановление выполнено. При необходимости перезапустите Проводник.",
+            ),
+            Action::Watch => t(
+                "The background worker finished.",
+                "Фоновый процесс завершился.",
+            ),
+            Action::Stop => t(
+                "The background worker stopped.",
+                "Фоновый процесс остановлен.",
+            ),
+            Action::EnableAutostart => t(
+                "Autostart configured with current settings.",
+                "Автозапуск настроен с текущими параметрами.",
+            ),
+            Action::DisableAutostart => t("Autostart disabled.", "Автозапуск отключён."),
+        },
+        Ok(Some(1)) => t(
+            "Administrator privileges are required.",
+            "Необходимы права администратора.",
+        ),
+        Ok(Some(2)) => t("Invalid worker request.", "Некорректный запрос операции."),
+        Ok(Some(10)) => t(
+            "AccentColorizer is already running. Stop the background worker and try again.",
+            "AccentColorizer уже работает. Остановите фоновый процесс и повторите.",
+        ),
+        Ok(Some(11)) => t(
+            "Windows is using high contrast. Colors were not changed.",
+            "Windows использует высокую контрастность. Цвета не изменены.",
+        ),
+        Ok(Some(12)) => t(
+            "Could not apply SVG changes. Click Restore if needed.",
+            "Не удалось применить SVG. При необходимости нажмите «Восстановить».",
+        ),
+        Ok(Some(13)) => t(
+            "Could not fully restore SVG files. The recovery journal is retained if it was created.",
+            "Не удалось полностью восстановить SVG. Журнал восстановления сохранён, если он был создан.",
+        ),
+        Ok(Some(14)) => t(
+            "Could not complete autostart setup. The task may be partially saved; retry or disable autostart.",
+            "Не удалось завершить настройку автозапуска. Задача могла сохраниться частично; повторите операцию или отключите автозапуск.",
+        ),
+        Ok(Some(15)) => t(
+            "No new-version background worker was found in this session.",
+            "Фоновый процесс новой версии в этом сеансе не найден.",
+        ),
+        Ok(Some(16)) => t(
+            "Stop requested, but the background worker has not finished.",
+            "Остановка запрошена, но фоновый процесс ещё не завершился.",
+        ),
+        Ok(Some(17)) => t(
+            "Could not start or fully stop the background worker.",
+            "Не удалось запустить или полностью завершить фоновый процесс.",
+        ),
+        Ok(Some(18)) => t(
+            "No File Explorer SVG packages found on this PC.",
+            "На этом ПК не найдены пакеты SVG Проводника.",
+        ),
+        Ok(Some(19)) => t(
+            "A Windows operation failed. Check the log.",
+            "Ошибка операции Windows. Проверьте журнал.",
+        ),
+        Ok(Some(20)) => t(
+            "Worker stopped. Full restoration was not confirmed. Check the log and click Restore.",
+            "Процесс остановлен. Полное восстановление не подтверждено. Проверьте журнал и нажмите «Восстановить».",
+        ),
+        Ok(Some(21)) => t(
+            "Resources changed. Restart File Explorer manually.",
+            "Ресурсы изменены. Перезапустите Проводник вручную.",
+        ),
+        Ok(Some(22)) => t(
+            "Win32 operation incomplete. Check the log and retry restoration in a standard theme.",
+            "Операция Win32 не завершена. Проверьте журнал и повторите восстановление в обычной теме.",
+        ),
+        Ok(Some(code)) => format!(
+            "{} {code}.",
+            lang.text(
+                "Windows operation ended with code",
+                "Операция Windows завершилась с кодом"
+            )
+        ),
+        Ok(None) => t(
+            "The operation is still running.",
+            "Операция ещё выполняется.",
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn worker_results_are_available_in_both_languages() {
+        assert_eq!(
+            result_text(Action::Apply, Ok(Some(0)), Language::English),
+            "Settings applied."
+        );
+        assert_eq!(
+            result_text(Action::Apply, Ok(Some(0)), Language::Russian),
+            "Настройки применены."
+        );
+        for code in [1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22] {
+            let en = result_text(Action::Revert, Ok(Some(code)), Language::English);
+            let ru = result_text(Action::Revert, Ok(Some(code)), Language::Russian);
+            assert!(en.is_ascii() && ru.chars().any(|ch| ('А'..='я').contains(&ch)));
+            assert_ne!(en, ru);
+        }
     }
 }

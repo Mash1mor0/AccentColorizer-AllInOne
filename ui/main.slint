@@ -1,4 +1,4 @@
-import { Button, CheckBox, HorizontalBox, LineEdit, Palette, ScrollView, VerticalBox } from "std-widgets.slint";
+import { Button, CheckBox, ComboBox, HorizontalBox, LineEdit, Palette, ScrollView, VerticalBox } from "std-widgets.slint";
 
 export component AccentWindow inherits Window {
     title: "AccentColorizer";
@@ -21,7 +21,9 @@ export component AccentWindow inherits Window {
     in property <color> system-color;
     in property <string> system-hex;
     in property <color> preview-color: #0078D4;
-    in property <string> status: "Готово к настройке";
+    in property <string> status: "Ready";
+    in-out property <bool> russian: false;
+    callback language-changed();
     in property <string> version;
 
     callback preview-changed();
@@ -40,11 +42,22 @@ export component AccentWindow inherits Window {
         VerticalBox {
             padding: 20px;
             spacing: 10px;
-            Text { text: "AccentColorizer"; color: Palette.foreground; font-size: 28px; font-weight: 650; }
+            HorizontalBox {
+                padding: 0px;
+                Text { text: "AccentColorizer"; color: Palette.foreground; font-size: 28px; font-weight: 650; horizontal-stretch: 1; }
+                ComboBox {
+                    model: ["English", "Русский"];
+                    current-index: root.russian ? 1 : 0;
+                    enabled: !root.busy;
+                    accessible-label: root.russian ? "Язык интерфейса" : "Interface language";
+                    selected => { root.russian = self.current-index == 1; root.language-changed(); }
+                    horizontal-stretch: 0;
+                }
+            }
             HorizontalBox {
                 padding: 0px;
                 spacing: 10px;
-                Text { text: "Акцент"; horizontal-stretch: 1; color: Palette.foreground; font-size: 18px; font-weight: 650; }
+                Text { text: root.russian ? "Акцент" : "Accent"; horizontal-stretch: 1; color: Palette.foreground; font-size: 18px; font-weight: 650; }
                 Text { text: "Windows  " + root.system-hex; color: Palette.foreground; vertical-alignment: center; }
                 Rectangle { width: 34px; height: 26px; border-radius: 5px; background: root.system-color; }
             }
@@ -52,7 +65,7 @@ export component AccentWindow inherits Window {
                 padding: 0px;
                 spacing: 12px;
                 CheckBox {
-                    text: "Свой цвет вместо системного";
+                    text: root.russian ? "Свой цвет вместо системного" : "Use a custom accent color";
                     checked <=> root.custom-color;
                     enabled: !root.busy;
                     toggled => { root.preview-changed(); }
@@ -63,7 +76,7 @@ export component AccentWindow inherits Window {
                     border-radius: 5px;
                     background: root.preview-color;
                     accessible-role: image;
-                    accessible-label: "Предпросмотр акцентного цвета";
+                    accessible-label: root.russian ? "Предпросмотр акцентного цвета" : "Accent color preview";
                 }
             }
             if root.custom-color : LineEdit {
@@ -72,33 +85,33 @@ export component AccentWindow inherits Window {
                 enabled: root.custom-color && !root.busy;
                 edited => { root.preview-changed(); }
             }
-            Text { text: "Элементы Windows"; color: Palette.foreground; font-size: 18px; font-weight: 650; }
-            CheckBox { text: "Классические меню и элементы управления"; checked <=> root.menus; enabled: !root.busy; }
-            CheckBox { text: "Индикаторы выполнения"; checked <=> root.progress-bars; enabled: !root.busy; }
-            CheckBox { text: "Выделение в Проводнике"; checked <=> root.explorer-selection; enabled: !root.busy; }
-            CheckBox { text: "Выделение на рабочем столе"; checked <=> root.desktop-selection; enabled: !root.busy; }
-            CheckBox { text: "SVG-иконки Проводника (Windows 11)"; checked <=> root.svg-icons; enabled: root.svg-supported && !root.busy; }
-            CheckBox { text: "Принудительно перезапускать Проводник при ручном изменении SVG"; checked <=> root.restart-explorer; enabled: !root.busy; }
+            Text { text: root.russian ? "Элементы Windows" : "Windows elements"; color: Palette.foreground; font-size: 18px; font-weight: 650; }
+            CheckBox { text: root.russian ? "Классические меню и элементы управления" : "Classic menus and controls"; checked <=> root.menus; enabled: !root.busy; }
+            CheckBox { text: root.russian ? "Индикаторы выполнения" : "Progress bars"; checked <=> root.progress-bars; enabled: !root.busy; }
+            CheckBox { text: root.russian ? "Выделение в Проводнике" : "File Explorer selection"; checked <=> root.explorer-selection; enabled: !root.busy; }
+            CheckBox { text: root.russian ? "Выделение на рабочем столе" : "Desktop selection"; checked <=> root.desktop-selection; enabled: !root.busy; }
+            CheckBox { text: root.russian ? "SVG-иконки Проводника (Windows 11)" : "File Explorer SVG icons (Windows 11)"; checked <=> root.svg-icons; enabled: root.svg-supported && !root.busy; }
+            CheckBox { text: root.russian ? "Принудительно перезапускать Проводник при ручном изменении SVG" : "Restart Explorer after manual SVG changes"; checked <=> root.restart-explorer; enabled: !root.busy; }
             Text {
-                text: "SVG меняет папки SystemApps. Перед перемещением приложения нажмите «Восстановить».";
+                text: root.russian ? "SVG меняет папки SystemApps. Перед перемещением приложения нажмите «Восстановить»." : "SVG recoloring changes SystemApps folders. Click Restore before moving the application.";
                 color: Palette.foreground; font-size: 12px; wrap: word-wrap;
             }
             HorizontalBox {
                 padding: 0px;
-                Button { text: "Применить"; enabled: !root.busy && root.gpu-ready; clicked => { root.apply(); } }
-                Button { text: "Восстановить"; enabled: !root.busy && root.gpu-ready; clicked => { root.revert(); } }
-                Button { text: "Сохранить"; enabled: !root.busy && root.gpu-ready; clicked => { root.save(); } }
+                Button { text: root.russian ? "Применить" : "Apply"; enabled: !root.busy && root.gpu-ready; clicked => { root.apply(); } }
+                Button { text: root.russian ? "Восстановить" : "Restore"; enabled: !root.busy && root.gpu-ready; clicked => { root.revert(); } }
+                Button { text: root.russian ? "Сохранить" : "Save"; enabled: !root.busy && root.gpu-ready; clicked => { root.save(); } }
             }
-            Text { text: "Фоновый режим"; color: Palette.foreground; font-size: 18px; font-weight: 650; }
+            Text { text: root.russian ? "Фоновый режим" : "Background mode"; color: Palette.foreground; font-size: 18px; font-weight: 650; }
             HorizontalBox {
                 padding: 0px;
-                Button { text: "Запустить"; enabled: !root.busy && root.gpu-ready; clicked => { root.start-background(); } }
-                Button { text: "Остановить"; enabled: !root.busy && root.gpu-ready; clicked => { root.stop-background(); } }
+                Button { text: root.russian ? "Запустить" : "Start"; enabled: !root.busy && root.gpu-ready; clicked => { root.start-background(); } }
+                Button { text: root.russian ? "Остановить" : "Stop"; enabled: !root.busy && root.gpu-ready; clicked => { root.stop-background(); } }
             }
             HorizontalBox {
                 padding: 0px;
-                Button { text: "Включить / обновить автозапуск"; enabled: !root.busy && root.gpu-ready; clicked => { root.enable-autostart(); } }
-                Button { text: "Отключить автозапуск"; enabled: !root.busy && root.gpu-ready; clicked => { root.disable-autostart(); } }
+                Button { text: root.russian ? "Включить / обновить автозапуск" : "Enable / update autostart"; enabled: !root.busy && root.gpu-ready; clicked => { root.enable-autostart(); } }
+                Button { text: root.russian ? "Отключить автозапуск" : "Disable autostart"; enabled: !root.busy && root.gpu-ready; clicked => { root.disable-autostart(); } }
             }
             Text {
                 text: root.status;
@@ -109,9 +122,9 @@ export component AccentWindow inherits Window {
             }
             HorizontalBox {
                 padding: 0px;
-                Button { text: "Диагностика"; enabled: !root.busy; clicked => { root.diagnose(); } }
-                Button { text: "Открыть журнал"; clicked => { root.open-log(); } }
-                Text { text: root.version; color: Palette.foreground; vertical-alignment: center; }
+                Button { text: root.russian ? "Диагностика" : "Diagnostics"; enabled: !root.busy; clicked => { root.diagnose(); } }
+                Button { text: root.russian ? "Открыть журнал" : "Open log"; clicked => { root.open-log(); } }
+                Text { text: (root.russian ? "Версия " : "Version ") + root.version; color: Palette.foreground; vertical-alignment: center; }
             }
             if root.diagnostics != "" : Text { text: root.diagnostics; wrap: word-wrap; color: Palette.foreground; }
         }

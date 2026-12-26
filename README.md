@@ -14,8 +14,8 @@ AccentColorizer brings the Windows accent color (or a custom RGB color) to class
 
 1. Download **AccentColorizer.exe** from [Releases](https://github.com/Mash1mor0/AccentColorizer-AllInOne/releases).
 2. Keep the executable in a folder you can retain (especially when SVG recoloring is enabled).
-3. Double-click it to open the settings window. Choose the system accent or enter your own hexadecimal color.
-4. Select the Windows elements you want to recolor and click **Применить** (Apply).
+3. Double-click it to open the settings window. English is the default; choose English or Русский from the language selector. The language preference is saved separately. Choose the system accent or enter your own hexadecimal color.
+4. Select the Windows elements you want to recolor and click **Apply**.
 
 There is no installer. The shared light/dark Win32 default reference is embedded in the executable; no separate BIN file is required. The window uses Slint with FemtoVG/wgpu and **hardware Vulkan only**. DirectX, OpenGL, and software rendering are not fallbacks. Administrator rights are requested only for operations that require them.
 
@@ -33,15 +33,15 @@ There is no installer. The shared light/dark Win32 default reference is embedded
 
 ## Using the application
 
-| Russian interface | Action |
+| English / Russian interface | Action |
 | --- | --- |
-| **Применить** | Apply selected settings once. |
-| **Восстановить** | Restore original Win32 colors, pixels, shapes and managed SVG resources. |
-| **Сохранить** | Save preferences without applying them. |
-| **Запустить / Остановить** | Start or stop the background worker. Stopping restores the worker's recorded changes. |
-| **Включить / обновить автозапуск** | Enable or update startup with the current settings. |
-| **Отключить автозапуск** | Remove the scheduled startup task. |
-| **Диагностика / Открыть журнал** | Check current SVG resources or inspect the diagnostic log. |
+| **Apply / Применить** | Apply selected settings once. |
+| **Restore / Восстановить** | Restore original Win32 colors, pixels, shapes and managed SVG resources. |
+| **Save / Сохранить** | Save preferences without applying them. |
+| **Start / Stop · Запустить / Остановить** | Start or stop the background worker. Stopping restores the worker's recorded changes. |
+| **Enable / update autostart · Включить / обновить автозапуск** | Enable or update startup with the current settings. |
+| **Disable autostart / Отключить автозапуск** | Remove the scheduled startup task. |
+| **Diagnostics / Open log · Диагностика / Открыть журнал** | Check current SVG resources or inspect the diagnostic log. |
 
 Closing the settings window does not stop the background worker. The scheduled worker starts approximately 30 seconds after sign-in. Stop it before running a manual apply or restore. If upgrading an old CLI-based installation, recreate its startup task through the GUI.
 

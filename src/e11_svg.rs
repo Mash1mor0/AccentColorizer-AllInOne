@@ -126,31 +126,61 @@ fn local_storage(pkg: &DiscoveredPackage) -> PathBuf {
         .join(&pkg.package_name)
 }
 
-pub(crate) fn diagnose(pkg: &DiscoveredPackage, light: Rgb, dark: Rgb) -> Result<String, String> {
+pub(crate) fn diagnose(
+    pkg: &DiscoveredPackage,
+    light: Rgb,
+    dark: Rgb,
+    lang: crate::localization::Language,
+) -> Result<String, String> {
     let live = &pkg.contrast_standard_dir;
     if !is_reparse_point(live) {
         return if pkg.genuine_orig_dir.exists() || read_target_record(pkg)?.is_some() {
-            Err("Конфликт папок или незавершённое восстановление".into())
+            Err(lang
+                .text(
+                    "Directory conflict or incomplete restoration",
+                    "Конфликт папок или незавершённое восстановление",
+                )
+                .into())
         } else {
-            Ok("Штатная папка Windows".into())
+            Ok(lang
+                .text("Original Windows folder", "Штатная папка Windows")
+                .into())
         };
     }
     if !pkg.genuine_orig_dir.is_dir() || is_reparse_point(&pkg.genuine_orig_dir) {
-        return Err("Исходный каталог недоступен".into());
+        return Err(lang
+            .text(
+                "Original directory is unavailable",
+                "Исходный каталог недоступен",
+            )
+            .into());
     }
     let target = fs::read_link(live).map_err(|e| e.to_string())?;
     if read_target_record(pkg)?.is_none() {
         return Ok(format!(
-            "Ссылка без записи о цели. Проверьте прежнюю установку: {}",
+            "{}: {}",
+            lang.text(
+                "Junction without a recorded target. Check the previous installation",
+                "Ссылка без записи о цели. Проверьте прежнюю установку"
+            ),
             target.display()
         ));
     }
     let active = restore_target(pkg)?;
     if !active.is_dir() || is_reparse_point(&active) {
-        return Err("Папка ресурсов недоступна".into());
+        return Err(lang
+            .text(
+                "Resource folder is unavailable",
+                "Папка ресурсов недоступна",
+            )
+            .into());
     }
     if normal_dos_path(&active) != normal_dos_path(&local_storage(pkg)) {
-        return Ok(format!("Другая установка: {}", active.display()));
+        return Ok(format!(
+            "{}: {}",
+            lang.text("Different installation", "Другая установка"),
+            active.display()
+        ));
     }
     let light = light.to_hex();
     let templates = load_templates(
@@ -164,9 +194,15 @@ pub(crate) fn diagnose(pkg: &DiscoveredPackage, light: Rgb, dark: Rgb) -> Result
         "{} SVG · {}",
         templates.len(),
         if matches {
-            "соответствуют выбранной палитре"
+            lang.text(
+                "match the selected palette",
+                "соответствуют выбранной палитре",
+            )
         } else {
-            "есть отличия от выбранной палитры"
+            lang.text(
+                "differ from the selected palette",
+                "есть отличия от выбранной палитры",
+            )
         }
     ))
 }

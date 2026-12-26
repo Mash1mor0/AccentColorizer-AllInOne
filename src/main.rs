@@ -4,6 +4,7 @@ mod acl_journal;
 mod color;
 mod e11_svg;
 mod listener;
+mod localization;
 mod operation;
 mod recovery_key;
 mod security;
