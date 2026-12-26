@@ -317,61 +317,31 @@ pub fn restore_trusted_installer(path: &Path) -> Result<(), io::Error> {
         )
     };
 
-    // 2. Extra insurance: icacls reset and setowner with SID string (language-independent)
-    let _ = Command::new("icacls.exe")
-        .args([&path_str, "/reset", "/C", "/Q"])
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-
-    let _ = Command::new("icacls.exe")
-        .args([
-            &path_str,
-            "/setowner",
-            &format!("*{}", SID_TRUSTED_INSTALLER),
-            "/C",
-            "/Q",
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-
-    // If SID form is rejected by some older Windows builds, try standard service name as fallback
-    let _ = Command::new("icacls.exe")
-        .args([
-            &path_str,
-            "/setowner",
-            "NT SERVICE\\TrustedInstaller",
-            "/C",
-            "/Q",
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-
     if owner_res != ERROR_SUCCESS {
         return Err(io::Error::from_raw_os_error(owner_res as i32));
     }
-
+    let status = Command::new("icacls.exe")
+        .arg(path)
+        .args(["/reset", "/Q"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .status()?;
+    if !status.success() {
+        return Err(io::Error::other(format!("Cannot reset legacy ACL on {}: {status}", path.display())));
+    }
     Ok(())
 }
 
-/// Recursively restore TrustedInstaller ownership to directory and all files inside
-pub fn restore_trusted_installer_recursive(dir: &Path) {
-    if dir.is_dir()
-        && let Ok(entries) = std::fs::read_dir(dir) {
-            for entry in entries.flatten() {
-                let p = entry.path();
-                let _ = restore_trusted_installer(&p);
-            }
+// The old installer granted access only to the root and its immediate children.
+pub fn restore_legacy_directory(dir: &Path) -> io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        if crate::e11_svg::is_reparse_point(&path) {
+            return Err(io::Error::other(format!("Unexpected legacy link: {}", path.display())));
         }
-    let _ = restore_trusted_installer(dir);
+        restore_trusted_installer(&path)?;
+    }
+    restore_trusted_installer(dir)
 }
 
 #[cfg(test)]

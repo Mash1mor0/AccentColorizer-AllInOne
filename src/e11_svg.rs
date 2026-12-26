@@ -219,7 +219,7 @@ fn restore_target(pkg: &DiscoveredPackage) -> Result<PathBuf, String> {
         None => {
             // Legacy installations can only be identified while their original target
             // still resolves to this executable's storage directory.
-            check_junction(pkg)?;
+            check_junction(pkg).map_err(|e| format!("Legacy junction: run recovery from the original installation directory. {e}"))?;
             Ok(local_storage(pkg))
         }
     }
@@ -524,7 +524,8 @@ pub fn revert_e11_colorization(packages: &[DiscoveredPackage]) -> Result<usize, 
             entry.restore(&pkg.images_dir, live).map_err(|e| format!("Cannot restore original ACL: {e}"))?;
         } else {
             // Legacy installs never recorded their original descriptor.
-            crate::security::restore_trusted_installer_recursive(live);
+            crate::log_info!("Legacy installation: restoring inherited permissions for {}", live.display());
+            crate::security::restore_legacy_directory(live).map_err(|e| e.to_string())?;
             crate::security::restore_trusted_installer(&pkg.images_dir).map_err(|e| e.to_string())?;
         }
         restored_count += 1;
