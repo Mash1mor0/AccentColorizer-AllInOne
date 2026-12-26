@@ -228,6 +228,7 @@ fn watch_registry_changes(hwnd_raw: usize) {
     let hwnd = hwnd_raw as HWND;
     let keys_to_watch = [
         PERSONALIZE,
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent",
         r"Software\Microsoft\Windows\DWM",
         r"Control Panel\Desktop",
     ];
