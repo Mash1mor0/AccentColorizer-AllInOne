@@ -1,3 +1,7 @@
+mod junction;
+use junction::*;
+mod templates;
+use templates::*;
 use std::fs;
 use std::io::{self, Write};
 use std::os::windows::fs::MetadataExt;
@@ -8,11 +12,6 @@ use std::process::{Command, Stdio};
 use crate::acl_journal::Entry as AclEntry;
 use crate::color::{blend_colors, Rgb};
 use crate::system::get_exe_dir;
-
-const DEFAULT_LIGHT_HEX: &str = "#0078D4";
-const DEFAULT_DARK_HEX: &str = "#4CC2FF";
-const SPOTLIGHT_DARK_BASE: &str = "#251840";
-const SPOTLIGHT_DEFAULT_LIGHT: &str = "#0C59A4";
 
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x00000400;
 const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -25,36 +24,10 @@ pub struct DiscoveredPackage {
     pub genuine_orig_dir: PathBuf,
 }
 
-#[derive(Clone)]
-struct SvgTemplate {
-    rel_path: PathBuf,
-    content: String,
-}
-
 pub fn is_reparse_point(path: &Path) -> bool {
     fs::symlink_metadata(path)
         .map(|m| (m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
         .unwrap_or(false)
-}
-
-pub fn create_junction(junction: &Path, target: &Path) -> io::Result<()> {
-    let junction_str = junction.to_string_lossy();
-    let target_str = target.to_string_lossy();
-    let status = Command::new("cmd.exe")
-        .args(["/C", "mklink", "/J", &junction_str, &target_str])
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(io::Error::other(format!(
-            "mklink /J failed with exit code: {:?}",
-            status.code()
-        )))
-    }
 }
 
 fn grant_app_packages_read(dir: &Path) -> io::Result<()> {
@@ -121,11 +94,6 @@ pub fn find_e11_packages() -> Vec<DiscoveredPackage> {
     packages
 }
 
-fn themed_svg(relative: &Path) -> bool {
-    matches!(relative.parent().and_then(Path::to_str), Some("theme-light" | "theme-dark"))
-        && relative.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
-}
-
 fn copy_other_assets(root: &Path, src: &Path, dst: &Path) -> io::Result<()> {
     fs::create_dir_all(dst)?;
     for entry in fs::read_dir(src)? {
@@ -147,169 +115,6 @@ fn copy_other_assets(root: &Path, src: &Path, dst: &Path) -> io::Result<()> {
 
 fn local_storage(pkg: &DiscoveredPackage) -> PathBuf {
     get_exe_dir().join("contrast-standard").join(&pkg.package_name)
-}
-
-fn check_junction(pkg: &DiscoveredPackage) -> Result<(), String> {
-    let target = fs::canonicalize(&pkg.contrast_standard_dir).map_err(|e| e.to_string())?;
-    if target != fs::canonicalize(local_storage(pkg)).map_err(|e| e.to_string())? {
-        return Err(format!("Unexpected junction target: {}", target.display()));
-    }
-    Ok(())
-}
-
-fn target_record(pkg: &DiscoveredPackage) -> PathBuf {
-    pkg.images_dir.join("contrast-standard.accentcolorizer-target")
-}
-
-fn read_target_record(pkg: &DiscoveredPackage) -> Result<Option<PathBuf>, String> {
-    let path = target_record(pkg);
-    match fs::symlink_metadata(&path) {
-        Ok(meta) if meta.is_file() && !is_reparse_point(&path) && meta.len() <= 128 * 1024 => {}
-        Ok(_) => return Err(format!("Invalid junction record: {}", path.display())),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("Cannot inspect {}: {e}", path.display())),
-    }
-    let target = PathBuf::from(fs::read_to_string(&path).map_err(|e| e.to_string())?);
-    if !target.is_absolute() {
-        return Err(format!("Invalid junction target in {}", path.display()));
-    }
-    Ok(Some(target))
-}
-
-fn record_target(pkg: &DiscoveredPackage, target: &Path) -> Result<(), String> {
-    let path = target_record(pkg);
-    let value = target.to_str().ok_or("Cannot record a non-Unicode junction path")?;
-    if !target.is_absolute() {
-        return Err("Cannot record a relative junction path".into());
-    }
-    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&path)
-        .map_err(|e| format!("Cannot create {}: {e}", path.display()))?;
-    if let Err(error) = file.write_all(value.as_bytes()).and_then(|()| file.sync_all()) {
-        drop(file);
-        if let Err(cleanup) = fs::remove_file(&path) {
-            return Err(format!("Cannot record {}: {error}; cleanup failed: {cleanup}", path.display()));
-        }
-        return Err(format!("Cannot record {}: {error}", path.display()));
-    }
-    Ok(())
-}
-
-// Windows may return a junction target with a verbatim path prefix.
-fn normal_dos_path(path: &Path) -> &Path {
-    use std::path::{Component, Prefix};
-    match path.components().next() {
-        Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::VerbatimDisk(_)) =>
-            path.to_str()
-                .and_then(|value| value.strip_prefix(r"\\?\"))
-                .map_or(path, Path::new),
-        _ => path,
-    }
-}
-
-fn restore_target(pkg: &DiscoveredPackage) -> Result<PathBuf, String> {
-    match read_target_record(pkg)? {
-        Some(expected) => {
-            let actual = fs::read_link(&pkg.contrast_standard_dir)
-                .map_err(|e| format!("Cannot read {}: {e}", pkg.contrast_standard_dir.display()))?;
-            if normal_dos_path(&actual) != normal_dos_path(&expected) {
-                return Err(format!("Unexpected junction target: {}", actual.display()));
-            }
-            Ok(expected)
-        }
-        None => {
-            // Legacy installations can only be identified while their original target
-            // still resolves to this executable's storage directory.
-            check_junction(pkg).map_err(|e| format!("Legacy junction: run recovery from the original installation directory. {e}"))?;
-            Ok(local_storage(pkg))
-        }
-    }
-}
-
-pub fn ensure_junction_setup(pkg: &DiscoveredPackage) -> Result<PathBuf, String> {
-    let storage = local_storage(pkg);
-    let live = &pkg.contrast_standard_dir;
-    let original = &pkg.genuine_orig_dir;
-    let linked = is_reparse_point(live);
-    if is_reparse_point(original) || (linked && !original.is_dir()) {
-        return Err(format!("Missing or invalid original: {}", original.display()));
-    }
-    if linked {
-        check_junction(pkg)?;
-        if read_target_record(pkg)?.is_none() {
-            let target = fs::read_link(live).map_err(|e| e.to_string())?;
-            record_target(pkg, normal_dos_path(&target))?;
-        } else {
-            restore_target(pkg)?;
-        }
-    } else if live.exists() && original.exists() {
-        return Err(format!("Both original and active folders exist. Preserving both: {}", live.display()));
-    } else if read_target_record(pkg)?.is_some() {
-        return Err(format!("An incomplete change exists in {}. Run revert first.", pkg.images_dir.display()));
-    }
-
-    if !storage.is_dir() || is_reparse_point(&storage) {
-        return Err(format!("Missing prepared resources: {}", storage.display()));
-    }
-    if !linked {
-        if original.exists() {
-            return Err("Original exists without a junction; run revert first".into());
-        }
-        AclEntry::save(&pkg.images_dir, live).map_err(|e| format!("Cannot save original ACL: {e}"))?;
-        let install = (|| -> Result<(), String> {
-            crate::security::grant_directory_admin(&pkg.images_dir).map_err(|e| e.to_string())?;
-            crate::security::grant_directory_admin(live).map_err(|e| e.to_string())?;
-            fs::rename(live, original).map_err(|e| format!("Cannot back up {}: {e}", live.display()))?;
-            record_target(pkg, &storage)?;
-            create_junction(live, &storage).map_err(|e| format!("Cannot create junction: {e}"))
-        })();
-        if let Err(error) = install {
-            if let Err(rollback) = revert_e11_colorization(std::slice::from_ref(pkg)) {
-                return Err(format!("{error}; rollback failed: {rollback}. ACL journal retained."));
-            }
-            return Err(error);
-        }
-    }
-    Ok(storage)
-}
-
-fn load_templates(pkg: &DiscoveredPackage, light: &str, dark: &str, spotlight: &str) -> Result<Vec<SvgTemplate>, String> {
-    let src_root = if pkg.genuine_orig_dir.exists() {
-        &pkg.genuine_orig_dir
-    } else {
-        &pkg.contrast_standard_dir
-    };
-
-    let mut list = Vec::new();
-    for (theme_name, theme_dir_name) in [("light", "theme-light"), ("dark", "theme-dark")] {
-        let theme_path = src_root.join(theme_dir_name);
-        if is_reparse_point(&theme_path) { return Err(format!("Unexpected link: {}", theme_path.display())); }
-        let entries = fs::read_dir(&theme_path).map_err(|e| format!("{}: {e}", theme_path.display()))?;
-        for entry in entries {
-                let entry = entry.map_err(|e| e.to_string())?;
-                let path = entry.path();
-                if is_reparse_point(&path) { return Err(format!("Unexpected link: {}", path.display())); }
-                if themed_svg(path.strip_prefix(src_root).unwrap()) {
-                        let content = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-                        let file_name = entry.file_name();
-                        let rel_path = PathBuf::from(theme_dir_name).join(file_name);
-                        list.push(SvgTemplate {
-                            rel_path,
-                            content: if theme_name == "light" {
-                                let c = replace_color_ignore_case(&content, DEFAULT_LIGHT_HEX, light);
-                                replace_color_ignore_case(&c, SPOTLIGHT_DEFAULT_LIGHT, spotlight)
-                            } else {
-                                replace_color_ignore_case(&content, DEFAULT_DARK_HEX, dark)
-                            },
-                        });
-                    }
-            }
-    }
-
-    if list.is_empty() {
-        return Err(format!("No SVG templates found in '{}'", src_root.display()));
-    }
-
-    Ok(list)
 }
 
 pub fn apply_e11_colorization(
@@ -358,32 +163,6 @@ fn remove_generated_set(root: &Path, dir: &Path) -> io::Result<()> {
         return Err(io::Error::other("Unsafe resource cleanup path"));
     }
     fs::remove_dir_all(dir)
-}
-
-fn matches_templates(active: &Path, templates: &[SvgTemplate]) -> io::Result<bool> {
-    let mut count = 0;
-    for theme in ["theme-light", "theme-dark"] {
-        let dir = active.join(theme);
-        if is_reparse_point(&dir) { return Err(io::Error::other("Unexpected theme link")); }
-        if !dir.try_exists()? { return Ok(false); }
-        for item in fs::read_dir(dir)? {
-            let item = item?;
-            if themed_svg(&Path::new(theme).join(item.file_name())) {
-                if is_reparse_point(&item.path()) { return Err(io::Error::other("Unexpected SVG link")); }
-                count += 1;
-            }
-        }
-    }
-    if count != templates.len() { return Ok(false); }
-    for template in templates {
-        match fs::read(active.join(&template.rel_path)) {
-            Ok(bytes) if bytes != template.content.as_bytes() => return Ok(false),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
-            Err(e) => return Err(e),
-            _ => {}
-        }
-    }
-    Ok(true)
 }
 
 fn apply_package(pkg: &DiscoveredPackage, light: &str, dark: &str, spotlight: &str) -> Result<usize, String> {
@@ -468,36 +247,6 @@ fn apply_package(pkg: &DiscoveredPackage, light: &str, dark: &str, spotlight: &s
     result
 }
 
-fn restore_svg_directory(pkg: &DiscoveredPackage) -> Result<bool, String> {
-    let live = &pkg.contrast_standard_dir;
-    let original = &pkg.genuine_orig_dir;
-    let linked = is_reparse_point(live);
-    if !original.is_dir() || is_reparse_point(original) {
-        if linked {
-            return Err(format!("Missing or invalid original: {}", original.display()));
-        }
-        return Ok(false);
-    }
-    let previous_target = if linked {
-        let target = restore_target(pkg)?;
-        fs::remove_dir(live).map_err(|e| e.to_string())?;
-        Some(target)
-    } else if live.exists() {
-        return Err(format!("Refusing to replace directory: {}", live.display()));
-    } else {
-        None
-    };
-    if let Err(error) = fs::rename(original, live) {
-        if let Some(target) = previous_target {
-            create_junction(live, &target).map_err(|rollback| {
-                format!("Restore failed: {error}. Junction rollback failed: {rollback}")
-            })?;
-        }
-        return Err(format!("Cannot restore {}: {}", live.display(), error));
-    }
-    Ok(true)
-}
-
 pub fn revert_e11_colorization(packages: &[DiscoveredPackage]) -> Result<usize, String> {
     let mut restored_count = 0;
 
@@ -532,21 +281,6 @@ pub fn revert_e11_colorization(packages: &[DiscoveredPackage]) -> Result<usize, 
     }
 
     Ok(restored_count)
-}
-
-fn replace_color_ignore_case(src: &str, old_hex: &str, new_hex: &str) -> String {
-    let mut result = String::with_capacity(src.len());
-    let mut start = 0;
-    for (i, _) in src.match_indices('#') {
-        let end = i + old_hex.len();
-        if src.get(i..end).is_some_and(|s| s.eq_ignore_ascii_case(old_hex)) {
-            result.push_str(&src[start..i]);
-            result.push_str(new_hex);
-            start = end;
-        }
-    }
-    result.push_str(&src[start..]);
-    result
 }
 
 #[cfg(test)]
