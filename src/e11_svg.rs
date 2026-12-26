@@ -318,11 +318,8 @@ fn apply_package(
             .map_err(|e| format!("Cannot stage {}: {e}", source.display()))?;
         for t in templates.iter() {
             let path = stage.join(&t.rel_path);
-            fs::File::create(&path)
-                .and_then(|mut f| {
-                    f.write_all(t.content.as_bytes())?;
-                    f.sync_all()
-                })
+            // Staged icons are disposable. Keep durable writes for recovery records only.
+            fs::write(&path, &t.content)
                 .map_err(|e| format!("Cannot stage {}: {e}", path.display()))?;
         }
         rename_staged_set(&stage, &active, &previous)

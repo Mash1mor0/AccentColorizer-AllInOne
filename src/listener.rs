@@ -397,7 +397,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 PENDING_REFRESH.store(true, Ordering::SeqCst);
             }
             unsafe {
-                SetTimer(hwnd, TIMER_TRAILING_CHECK, 200, None);
+                SetTimer(hwnd, TIMER_TRAILING_CHECK, 50, None);
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
         }
