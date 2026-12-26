@@ -175,26 +175,32 @@ impl OperationLock {
     }
 }
 
-pub fn restart_explorer() {
+pub fn restart_explorer() -> std::io::Result<()> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(GetShellWindow(), &mut pid); }
+    if pid == 0 { return Err(std::io::Error::other("No desktop shell")); }
     const CREATE_NO_WINDOW: u32 = 0x08000000;
     // Taskkill explorer.exe
-    let _ = Command::new("taskkill")
-        .args(["/F", "/IM", "explorer.exe"])
+    let status = Command::new("taskkill")
+        .args(["/F", "/PID", &pid.to_string(), "/FI", "IMAGENAME eq explorer.exe"])
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status();
+        .status()?;
+    if !status.success() { return Err(std::io::Error::other(format!("taskkill: {status}"))); }
 
     // Small delay
     std::thread::sleep(std::time::Duration::from_millis(500));
 
     // Spawn new explorer.exe
-    let _ = Command::new("explorer.exe")
+    Command::new("explorer.exe")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn();
+        .spawn()?;
+    Ok(())
 }
 
 pub fn broadcast_theme_refresh() {

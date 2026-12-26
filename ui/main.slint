@@ -71,7 +71,7 @@ export component AccentWindow inherits Window {
             CheckBox { text: "Выделение в Проводнике"; checked <=> root.explorer-selection; enabled: !root.busy; }
             CheckBox { text: "Выделение на рабочем столе"; checked <=> root.desktop-selection; enabled: !root.busy; }
             CheckBox { text: "SVG-иконки Проводника (Windows 11)"; checked <=> root.svg-icons; enabled: root.svg-supported && !root.busy; }
-            CheckBox { text: "Перезапускать Проводник после изменения SVG"; checked <=> root.restart-explorer; enabled: !root.busy; }
+            CheckBox { text: "Принудительно перезапускать Проводник при ручном изменении SVG"; checked <=> root.restart-explorer; enabled: !root.busy; }
             Text {
                 text: "SVG меняет папки SystemApps. Перед перемещением приложения нажмите «Восстановить».";
                 color: Palette.foreground; font-size: 12px; wrap: word-wrap;

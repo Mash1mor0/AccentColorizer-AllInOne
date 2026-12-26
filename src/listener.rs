@@ -19,7 +19,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use crate::color::{encode_wide, Rgb};
 use crate::theme::{Theme, PERSONALIZE};
 use crate::e11_svg::{apply_e11_colorization, find_e11_packages, revert_e11_colorization, DiscoveredPackage};
-use crate::system::{detect_windows_version, restart_explorer, WindowsVersion};
+use crate::system::{detect_windows_version, WindowsVersion};
 use crate::win32_theme::{modify_styles, modify_sys_colors};
 use crate::{log_err, log_info};
 
@@ -330,7 +330,7 @@ pub fn apply_all_in_memory(config: &AppConfig, win_ver: WindowsVersion, theme: T
     );
 }
 
-fn apply_e11_if_needed(config: &AppConfig, theme: Theme, verify: bool) {
+fn apply_e11_if_needed(theme: Theme, verify: bool) {
     let palette = theme.palette();
     if !verify && *LAST_E11_ACCENT.lock().unwrap() == Some(palette) {
         return;
@@ -364,9 +364,6 @@ fn apply_e11_if_needed(config: &AppConfig, theme: Theme, verify: bool) {
     }
     if count > 0 {
         log_info!("[E11 SVG] Patched {} SVG glyph(s).", count);
-        if config.restart_explorer {
-            restart_explorer();
-        }
     }
 }
 
@@ -474,11 +471,9 @@ fn sync_theme(hwnd: HWND, force: bool, source: &str, verify: bool) {
         apply_all_in_memory(&config, win_ver, theme);
     }
     if theme.high_contrast {
-        if restore_session_svg() && config.restart_explorer {
-            restart_explorer();
-        }
+        restore_session_svg();
     } else if config.colorize_e11_svg && win_ver >= WindowsVersion::Win11 {
-        apply_e11_if_needed(&config, theme, verify);
+        apply_e11_if_needed(theme, verify);
         if LAST_E11_ACCENT.lock().unwrap().is_none() && source != "retry" {
             unsafe { SetTimer(hwnd, TIMER_RETRY, 5_000, None); }
         } else {

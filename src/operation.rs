@@ -63,6 +63,7 @@ pub(crate) enum Outcome {
     NoSvgPackages = 18,
     WindowsOperation = 19,
     RecoveryUnconfirmed = 20,
+    RestartFailed = 21,
 }
 
 fn failure(outcome: Outcome, error: impl std::fmt::Display) -> Outcome {
@@ -103,15 +104,17 @@ pub(crate) fn execute(request: Request) -> Outcome {
             let theme = Theme::read(config.custom_accent_hex.as_deref());
             if theme.high_contrast { return Outcome::HighContrast; }
             let svg = config.colorize_e11_svg && version >= WindowsVersion::Win11;
+            let mut changed = false;
             if svg {
                 let packages = find_e11_packages();
                 if packages.is_empty() { return Outcome::NoSvgPackages; }
-                if let Err(e) = apply_e11_colorization(&packages, theme.light, theme.dark) {
-                    return failure(Outcome::SvgApply, e);
-                }
+                changed = match apply_e11_colorization(&packages, theme.light, theme.dark) {
+                    Ok(n) => n > 0,
+                    Err(e) => return failure(Outcome::SvgApply, e),
+                };
             }
             apply_all_in_memory(&config, version, theme);
-            if svg && config.restart_explorer { system::restart_explorer(); }
+            if changed && config.restart_explorer && let Err(e) = system::restart_explorer() { return failure(Outcome::RestartFailed, e); }
             if svg || config.win32_enabled() { system::broadcast_theme_refresh(); }
             Outcome::Ok
         }
@@ -121,7 +124,7 @@ pub(crate) fn execute(request: Request) -> Outcome {
                 Err(e) => return failure(Outcome::SvgRestore, e),
             };
             crate::win32_theme::revert_user_colors();
-            if count > 0 && config.restart_explorer { system::restart_explorer(); }
+            if count > 0 && config.restart_explorer && let Err(e) = system::restart_explorer() { return failure(Outcome::RestartFailed, e); }
             system::broadcast_theme_refresh();
             Outcome::Ok
         }
