@@ -199,17 +199,6 @@ pub fn run_listener(config: AppConfig, stop: HANDLE) -> std::io::Result<()> {
             return Err(std::io::Error::last_os_error());
         }
         sync_theme(hwnd, true, "startup", true);
-        if SESSION
-            .lock()
-            .unwrap()
-            .theme
-            .is_some_and(|theme| !theme.high_contrast)
-        {
-            IS_APPLYING.store(true, Ordering::SeqCst);
-            crate::system::broadcast_theme_refresh();
-            IS_APPLYING.store(false, Ordering::SeqCst);
-        }
-        SetTimer(hwnd, TIMER_TRAILING_CHECK, 200, None);
 
         // Secondary bulletproof mechanism: Monitor Windows Theme & Personalization registry keys
         let hwnd_raw = hwnd as usize;
@@ -378,6 +367,12 @@ fn apply_e11_if_needed(session: &mut Session, theme: Theme, verify: bool) {
     }
 }
 
+// Theme and color notifications can echo our own changes. Only DPI changes
+// require new bitmaps independently of the observed colors and mode.
+fn forces_style_refresh(msg: u32) -> bool {
+    msg == WM_DPICHANGED
+}
+
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_REGISTRY_CHANGE
@@ -386,14 +381,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         | WM_THEMECHANGED
         | WM_SETTINGCHANGE
         | WM_SYSCOLORCHANGE => {
-            // Coalesce native theme reloads, including reloads with the same accent.
             // Ignore our own SetSysColors notification.
             if !RUNNING.load(Ordering::SeqCst)
                 || (msg == WM_SYSCOLORCHANGE && IS_APPLYING.load(Ordering::SeqCst))
             {
                 return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
             }
-            if matches!(msg, WM_THEMECHANGED | WM_DPICHANGED | WM_SYSCOLORCHANGE) {
+            if forces_style_refresh(msg) {
                 PENDING_REFRESH.store(true, Ordering::SeqCst);
             }
             unsafe {
@@ -542,6 +536,28 @@ mod tests {
             assert!(needs_refresh(Some(next), LIGHT, false));
             assert_eq!(LIGHT.palette(), next.palette());
         }
+    }
+
+    #[test]
+    fn repeated_notifications_do_not_reapply_identical_styles() {
+        for msg in [
+            WM_THEMECHANGED,
+            WM_SYSCOLORCHANGE,
+            WM_SETTINGCHANGE,
+            WM_DWMCOLORIZATIONCOLORCHANGED,
+            WM_REGISTRY_CHANGE,
+        ] {
+            assert!(!needs_refresh(
+                Some(LIGHT),
+                LIGHT,
+                forces_style_refresh(msg)
+            ));
+        }
+        assert!(needs_refresh(
+            Some(LIGHT),
+            LIGHT,
+            forces_style_refresh(WM_DPICHANGED)
+        ));
     }
 
     #[test]
