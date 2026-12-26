@@ -32,7 +32,6 @@ struct SvgTemplate {
     rel_path: PathBuf,
     content: String,
     theme: &'static str,
-    is_spotlight: bool,
 }
 
 type Templates = Arc<[SvgTemplate]>;
@@ -299,12 +298,10 @@ fn get_or_load_templates(pkg: &DiscoveredPackage) -> Result<Templates, String> {
                         let content = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
                         let file_name = entry.file_name();
                         let rel_path = PathBuf::from(theme_dir_name).join(file_name);
-                        let is_spotlight = content.contains(SPOTLIGHT_DEFAULT_LIGHT);
                         list.push(SvgTemplate {
                             rel_path,
                             content,
                             theme: theme_name,
-                            is_spotlight,
                         });
                     }
             }
@@ -412,7 +409,7 @@ fn apply_package(pkg: &DiscoveredPackage, light: &str, dark: &str, spotlight: &s
         for t in templates.iter() {
             let patched = if t.theme == "light" {
                 let c = replace_color_ignore_case(&t.content, DEFAULT_LIGHT_HEX, light);
-                if t.is_spotlight { c.replace(SPOTLIGHT_DEFAULT_LIGHT, spotlight) } else { c }
+                replace_color_ignore_case(&c, SPOTLIGHT_DEFAULT_LIGHT, spotlight)
             } else {
                 replace_color_ignore_case(&t.content, DEFAULT_DARK_HEX, dark)
             };
@@ -521,15 +518,29 @@ pub fn revert_e11_colorization(packages: &[DiscoveredPackage]) -> Result<usize, 
 }
 
 fn replace_color_ignore_case(src: &str, old_hex: &str, new_hex: &str) -> String {
-    let old_upper = old_hex.to_ascii_uppercase();
-    let old_lower = old_hex.to_ascii_lowercase();
-
-    src.replace(&old_upper, new_hex).replace(&old_lower, new_hex)
+    let mut result = String::with_capacity(src.len());
+    let mut start = 0;
+    for (i, _) in src.match_indices('#') {
+        let end = i + old_hex.len();
+        if src.get(i..end).is_some_and(|s| s.eq_ignore_ascii_case(old_hex)) {
+            result.push_str(&src[start..i]);
+            result.push_str(new_hex);
+            start = end;
+        }
+    }
+    result.push_str(&src[start..]);
+    result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mixed_case_colors_preserve_unicode() {
+        assert_eq!(replace_color_ignore_case("А #4Cc2Ff #4cc2FF #я", DEFAULT_DARK_HEX, "#123456"),
+            "А #123456 #123456 #я");
+    }
 
     #[test]
     fn restores_our_broken_junction_but_leaves_a_foreign_one_alone() {
